@@ -130,6 +130,14 @@ export class EffekseerManager {
     return false;
   }
 
+  prewarmStart() {
+    if (this.doomVfx) this.doomVfx.prewarm();
+  }
+
+  prewarmEnd() {
+    if (this.doomVfx) this.doomVfx.finishPrewarm();
+  }
+
   updateAndDraw(dt, camera) {
     if (this.doomVfx) {
       this.doomVfx.update(dt);

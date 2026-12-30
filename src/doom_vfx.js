@@ -20,6 +20,7 @@ const PARTICLE_VERT = /* glsl */ `
   uniform float uTime;
   uniform float uDuration;
   uniform float uScale;
+  uniform float uPointScale;
 
   varying float vLife;
   varying float vPhase;
@@ -72,7 +73,7 @@ const PARTICLE_VERT = /* glsl */ `
 
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
     float fade = sin(p * 3.14159);
-    gl_PointSize = max(1.0, aSize * uScale * (210.0 / max(1.0, -mvPos.z)) * (0.45 + 0.85 * fade));
+    gl_PointSize = max(1.0, aSize * uPointScale * (210.0 / max(1.0, -mvPos.z)) * (0.45 + 0.85 * fade));
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -149,6 +150,7 @@ function makeMaterial(colorA, colorB, duration, scale, intensity = 1.65) {
       uTime: { value: 0 },
       uDuration: { value: duration },
       uScale: { value: scale },
+      uPointScale: { value: scale },
       uColorA: { value: new THREE.Color(colorA) },
       uColorB: { value: new THREE.Color(colorB) },
       uIntensity: { value: intensity }
@@ -535,10 +537,79 @@ const DOOM_RECIPES = {
   }
 };
 
+const POOL_SIZES = {
+  doom_primary: 5,
+  doom_heavy: 3,
+  doom_multi: 2,
+  doom_ult: 2,
+  doom_void: 2,
+  doom_shield: 2,
+  doom_swap: 3
+};
+
 export class DoomParticleVFX {
   constructor(scene) {
     this.scene = scene;
+    this.pools = new Map();
+    this.cursors = new Map();
     this.active = [];
+    this._prewarmed = false;
+    if (scene) this._initPools();
+  }
+
+  _initPools() {
+    for (const [key, size] of Object.entries(POOL_SIZES)) {
+      const recipe = DOOM_RECIPES[key];
+      if (!recipe) continue;
+      const list = [];
+      for (let i = 0; i < size; i++) {
+        const group = new THREE.Group();
+        group.visible = false;
+        const built = recipe.build(group, 1.0);
+        this.scene.add(group);
+        list.push({
+          key,
+          group,
+          active: false,
+          elapsed: 0,
+          duration: recipe.duration,
+          mats: built.mats || [],
+          geos: built.geos || [],
+          updateFn: built.update || null
+        });
+      }
+      this.pools.set(key, list);
+      this.cursors.set(key, 0);
+    }
+  }
+
+  /**
+   * Forces WebGL shader compilation for every Doom particle effect during loading
+   * so firing BLAST / heavy / ultimate attacks NEVER stalls or hangs a frame!
+   */
+  prewarm() {
+    if (this._prewarmed) return;
+    this._prewarmed = true;
+    for (const list of this.pools.values()) {
+      const slot = list[0];
+      if (!slot) continue;
+      slot.group.position.set(0, -120, 0);
+      slot.group.scale.setScalar(1);
+      slot.group.visible = true;
+      for (const m of slot.mats) {
+        if (m.uniforms?.uTime) m.uniforms.uTime.value = 0.05;
+      }
+      if (slot.updateFn) slot.updateFn(0.1, 0.05);
+    }
+  }
+
+  finishPrewarm() {
+    for (const list of this.pools.values()) {
+      const slot = list[0];
+      if (slot && !slot.active) {
+        slot.group.visible = false;
+      }
+    }
   }
 
   has(key) {
@@ -546,22 +617,30 @@ export class DoomParticleVFX {
   }
 
   play(key, x, y, z, scale = 1.0) {
-    const recipe = DOOM_RECIPES[key];
-    if (!recipe || !this.scene) return false;
+    const list = this.pools.get(key);
+    if (!list || !this.scene) return false;
 
-    const group = new THREE.Group();
-    group.position.set(x, y, z);
-    const built = recipe.build(group, scale);
-    this.scene.add(group);
+    const cur = this.cursors.get(key) || 0;
+    const slot = list[cur];
+    this.cursors.set(key, (cur + 1) % list.length);
 
-    this.active.push({
-      group,
-      elapsed: 0,
-      duration: recipe.duration,
-      mats: built.mats || [],
-      geos: built.geos || [],
-      updateFn: built.update || null
-    });
+    const wasActive = slot.active;
+    slot.active = true;
+    slot.elapsed = 0;
+    slot.group.position.set(x, y, z);
+    slot.group.scale.setScalar(scale);
+    slot.group.visible = true;
+
+    for (let i = 0; i < slot.mats.length; i++) {
+      const m = slot.mats[i];
+      if (m.uniforms) {
+        if (m.uniforms.uTime) m.uniforms.uTime.value = 0;
+        if (m.uniforms.uScale) m.uniforms.uScale.value = 1.0;
+        if (m.uniforms.uPointScale) m.uniforms.uPointScale.value = scale;
+      }
+    }
+    if (slot.updateFn) slot.updateFn(0, 0);
+    if (!wasActive) this.active.push(slot);
     return true;
   }
 
@@ -572,7 +651,8 @@ export class DoomParticleVFX {
       fx.elapsed += dt;
       const p = Math.min(1, fx.elapsed / fx.duration);
 
-      for (const m of fx.mats) {
+      for (let j = 0; j < fx.mats.length; j++) {
+        const m = fx.mats[j];
         if (m.uniforms && m.uniforms.uTime) {
           m.uniforms.uTime.value = fx.elapsed;
         }
@@ -580,20 +660,23 @@ export class DoomParticleVFX {
       if (fx.updateFn) fx.updateFn(p, fx.elapsed);
 
       if (fx.elapsed >= fx.duration) {
-        this.scene.remove(fx.group);
-        for (const g of fx.geos) g.dispose();
-        for (const m of fx.mats) m.dispose();
+        fx.active = false;
+        fx.group.visible = false;
         this.active.splice(i, 1);
       }
     }
   }
 
   dispose() {
-    for (const fx of this.active) {
-      this.scene.remove(fx.group);
-      for (const g of fx.geos) g.dispose();
-      for (const m of fx.mats) m.dispose();
+    for (const list of this.pools.values()) {
+      for (const fx of list) {
+        this.scene.remove(fx.group);
+        for (const g of fx.geos) g.dispose();
+        for (const m of fx.mats) m.dispose();
+      }
     }
+    this.pools.clear();
+    this.cursors.clear();
     this.active.length = 0;
   }
 }

@@ -238,9 +238,11 @@ class BattleRoyaleGame {
     } catch (err) {
       console.warn('Could not bake character portraits:', err);
     }
-    // Pre-compile all Blast/VFX shaders & crater texture during loading so first Blast never lags!
+    // Pre-compile all Blast/VFX & Doom GPU particle shaders during loading so first Blast never lags!
     this.chargeOrb.visible = true;
+    this.effekseer.prewarmStart();
     this.fx.prewarm(this.renderer, this.camera);
+    this.effekseer.prewarmEnd();
     this.chargeOrb.visible = false;
     this.state = 'title';
     this.ui.showTitle();
