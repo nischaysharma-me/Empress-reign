@@ -72,7 +72,7 @@ class BattleRoyaleGame {
     this.chars = new CharacterLibrary();
     this.physics = new JoltPhysicsWorld(this.scene);
     this.powers = new PowersManager(this.scene);
-    this.effekseer = new EffekseerManager(this.renderer);
+    this.effekseer = new EffekseerManager(this.renderer, this.scene);
     this.mobile = new MobileControls(this);
     this.ui.onSignatureClick = (idx) => this._triggerSignatureByIndex(idx);
 
@@ -1084,6 +1084,8 @@ class BattleRoyaleGame {
           this.fx.shockwave({ x: ax, y: 0.4, z: az }, 0x27f584, 6.5, 0.42);
           this.fx.shockwave({ x: bx, y: 0.4, z: bz }, 0x27f584, 6.5, 0.42);
           this.fx.burstAllWays({ x: bx, y: 1.5, z: bz }, 0x27f584, 20, 14, 0.4);
+          this.effekseer.play('doom_swap', ax, ay + 1.1, az, 1.15);
+          this.effekseer.play('doom_swap', bx, by + 1.1, bz, 1.25);
           sound.dash();
           const targetLabel = swapFighter ? swapFighter.name : 'STONE GOLEM';
           this.ui.showBanner(`SWAPPED & LOCKED: ${targetLabel}!`, 1300);

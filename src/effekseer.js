@@ -1,3 +1,5 @@
+import { DoomParticleVFX } from './doom_vfx.js';
+
 /**
  * EffekseerForWebGL integration bridge for Three.js attacks.
  *
@@ -6,8 +8,9 @@
  *  2. Place `effekseer.min.js` and `effekseer.wasm` in `public/effekseer/`
  *  3. Place your `.efkefc` attack files in `public/effects/` matching the filenames below.
  *
- * When those assets are missing, every call safely falls back to the built-in
- * GPU-instanced Three.js VFX with zero errors.
+ * For Doctor Doom attacks without a `.efkefc` file loaded, this manager
+ * automatically fires custom GLSL GPU particle emitters (`DoomParticleVFX`)
+ * built on Effekseer-style layered emitter architecture.
  */
 export const EFFEKSEER_ATTACK_MAP = {
   doom_primary:    '/effects/doom_plasma.efkefc',
@@ -31,12 +34,14 @@ export const EFFEKSEER_ATTACK_MAP = {
 };
 
 export class EffekseerManager {
-  constructor(renderer) {
+  constructor(renderer, scene = null) {
     this.renderer = renderer;
+    this.scene = scene;
     this.ready = false;
     this.context = null;
     this.effects = new Map();
     this.activeHandles = 0;
+    this.doomVfx = scene ? new DoomParticleVFX(scene) : null;
   }
 
   async init() {
@@ -103,22 +108,32 @@ export class EffekseerManager {
   }
 
   /**
-   * Plays an Effekseer attack effect if loaded. Returns true if played,
-   * false if caller should rely on built-in VFX fallback.
+   * Plays an Effekseer attack effect if loaded. For Doctor Doom attacks without
+   * a binary `.efkefc` file, automatically plays the layered GLSL GPU particle
+   * emitter from DoomParticleVFX.
    */
   play(key, x, y, z, scale = 1.0) {
-    if (!this.ready || !this.context) return false;
-    const eff = this.effects.get(key);
-    if (!eff) return false;
-    const handle = this.context.play(eff, x, y, z);
-    if (handle && scale !== 1.0 && typeof handle.setScale === 'function') {
-      handle.setScale(scale, scale, scale);
+    if (this.ready && this.context) {
+      const eff = this.effects.get(key);
+      if (eff) {
+        const handle = this.context.play(eff, x, y, z);
+        if (handle && scale !== 1.0 && typeof handle.setScale === 'function') {
+          handle.setScale(scale, scale, scale);
+        }
+        this.activeHandles++;
+        return true;
+      }
     }
-    this.activeHandles++;
-    return true;
+    if (this.doomVfx && this.doomVfx.play(key, x, y, z, scale)) {
+      return true;
+    }
+    return false;
   }
 
   updateAndDraw(dt, camera) {
+    if (this.doomVfx) {
+      this.doomVfx.update(dt);
+    }
     if (!this.ready || !this.context) return;
     this.context.setCameraMatrix(camera.matrixWorldInverse.elements);
     this.context.setProjectionMatrix(camera.projectionMatrix.elements);

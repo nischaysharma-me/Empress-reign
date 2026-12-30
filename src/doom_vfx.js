@@ -1,0 +1,599 @@
+import * as THREE from 'three';
+
+/**
+ * Custom GLSL GPU Particle Attack Composer for Doctor Doom.
+ * Designed around Effekseer-style layered emitter architecture (core flash,
+ * helical plasma ribbons, expanding shockwave rings, lightning arcs, and
+ * additive GPU spark bursts).
+ *
+ * Used automatically by EffekseerManager whenever the matching `.efkefc`
+ * binary effect file is not yet placed in `public/effects/`.
+ */
+
+const PARTICLE_VERT = /* glsl */ `
+  attribute vec3 aVel;
+  attribute float aPhase;
+  attribute float aSize;
+  attribute float aSpin;
+  attribute float aMode; // 0=burst, 1=helix-rise, 2=orbit-in, 3=ring-expand, 4=meteor
+
+  uniform float uTime;
+  uniform float uDuration;
+  uniform float uScale;
+
+  varying float vLife;
+  varying float vPhase;
+  varying float vMode;
+
+  void main() {
+    float p = clamp(uTime / uDuration, 0.0, 1.0);
+    vLife = p;
+    vPhase = aPhase;
+    vMode = aMode;
+
+    vec3 pos = position;
+    float t = uTime;
+
+    if (aMode < 0.5) {
+      // Radial plasma burst with drag + subtle curl
+      float drag = 1.0 - exp(-t * 2.8);
+      pos += aVel * (drag * 0.65) * uScale;
+      pos.y += (aVel.y * t - 2.6 * t * t) * 0.25;
+      float swirl = aSpin * t * 1.6;
+      float cs = cos(swirl), sn = sin(swirl);
+      pos.xz = mat2(cs, -sn, sn, cs) * pos.xz;
+    } else if (aMode < 1.5) {
+      // Rising helical vortex (Cataclysm / Heavy Charge / Swap)
+      float radius = length(aVel.xz) * (0.45 + p * 1.15) * uScale;
+      float angle = aPhase * 6.28318 + aSpin * t * 4.2;
+      pos.x += cos(angle) * radius;
+      pos.z += sin(angle) * radius;
+      pos.y += (t * aVel.y) * uScale;
+    } else if (aMode < 2.5) {
+      // Inward-spiraling void singularity motes
+      float shrink = mix(1.35, 0.14, p * p);
+      float radius = length(aVel.xz) * shrink * uScale;
+      float angle = aPhase * 6.28318 + aSpin * t * 3.1;
+      pos.x += cos(angle) * radius;
+      pos.z += sin(angle) * radius;
+      pos.y += sin(t * 3.5 + aPhase * 12.56) * 0.65 * uScale + (0.5 - p) * aVel.y * 0.35;
+    } else if (aMode < 3.5) {
+      // Fast expanding shockwave ring
+      float r = mix(0.2, 1.0, 1.0 - pow(1.0 - p, 3.0)) * length(aVel.xz) * uScale;
+      float angle = aPhase * 6.28318 + aSpin * t * 1.4;
+      pos.x += cos(angle) * r;
+      pos.z += sin(angle) * r;
+      pos.y += sin(angle * 4.0 + t * 8.0) * 0.12 * (1.0 - p) * uScale;
+    } else {
+      // Falling emerald meteor sparks
+      pos += aVel * t * uScale;
+      pos.y -= 7.2 * t * t * uScale;
+    }
+
+    vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+    float fade = sin(p * 3.14159);
+    gl_PointSize = max(1.0, aSize * uScale * (210.0 / max(1.0, -mvPos.z)) * (0.45 + 0.85 * fade));
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const PARTICLE_FRAG = /* glsl */ `
+  uniform vec3 uColorA;
+  uniform vec3 uColorB;
+  uniform float uIntensity;
+
+  varying float vLife;
+  varying float vPhase;
+  varying float vMode;
+
+  void main() {
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    float d = length(uv);
+    if (d > 0.5) discard;
+
+    // Hot white-emerald core with soft plasma halo
+    float core = smoothstep(0.26, 0.0, d);
+    float halo = pow(max(0.0, 1.0 - d * 2.0), 2.1);
+
+    // Subtle flicker along particle lifetime
+    float pulse = 0.82 + 0.18 * sin(vLife * 26.0 + vPhase * 18.0);
+    float alpha = halo * (1.0 - pow(vLife, 1.7)) * smoothstep(0.0, 0.08, vLife);
+
+    vec3 baseCol = mix(uColorA, uColorB, clamp(vLife * 1.15 + vPhase * 0.25, 0.0, 1.0));
+    vec3 finalCol = mix(baseCol, vec3(1.0, 1.0, 0.96), core * (0.85 - vLife * 0.45));
+
+    gl_FragColor = vec4(finalCol * uIntensity * pulse, alpha);
+  }
+`;
+
+function createEmitterGeometry(count, cfgFn) {
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(count * 3);
+  const vel = new Float32Array(count * 3);
+  const phase = new Float32Array(count);
+  const size = new Float32Array(count);
+  const spin = new Float32Array(count);
+  const mode = new Float32Array(count);
+
+  for (let i = 0; i < count; i++) {
+    const c = cfgFn(i, count);
+    pos[i * 3]     = c.px || 0;
+    pos[i * 3 + 1] = c.py || 0;
+    pos[i * 3 + 2] = c.pz || 0;
+    vel[i * 3]     = c.vx || 0;
+    vel[i * 3 + 1] = c.vy || 0;
+    vel[i * 3 + 2] = c.vz || 0;
+    phase[i] = c.phase !== undefined ? c.phase : Math.random();
+    size[i]  = c.size  !== undefined ? c.size  : 1.0;
+    spin[i]  = c.spin  !== undefined ? c.spin  : (Math.random() < 0.5 ? -1 : 1) * (1.2 + Math.random() * 1.5);
+    mode[i]  = c.mode  !== undefined ? c.mode  : 0;
+  }
+
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aVel', new THREE.BufferAttribute(vel, 3));
+  geo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+  geo.setAttribute('aSpin', new THREE.BufferAttribute(spin, 1));
+  geo.setAttribute('aMode', new THREE.BufferAttribute(mode, 1));
+  return geo;
+}
+
+function makeMaterial(colorA, colorB, duration, scale, intensity = 1.65) {
+  return new THREE.ShaderMaterial({
+    vertexShader: PARTICLE_VERT,
+    fragmentShader: PARTICLE_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uDuration: { value: duration },
+      uScale: { value: scale },
+      uColorA: { value: new THREE.Color(colorA) },
+      uColorB: { value: new THREE.Color(colorB) },
+      uIntensity: { value: intensity }
+    }
+  });
+}
+
+function randDir(speedMin, speedMax) {
+  const th = Math.random() * Math.PI * 2;
+  const ph = Math.acos(2 * Math.random() - 1);
+  const spd = speedMin + Math.random() * (speedMax - speedMin);
+  return [
+    Math.sin(ph) * Math.cos(th) * spd,
+    Math.cos(ph) * spd,
+    Math.sin(ph) * Math.sin(th) * spd
+  ];
+}
+
+// Per-attack recipes for Doctor Doom
+const DOOM_RECIPES = {
+  doom_primary: {
+    duration: 0.42,
+    build(group, scale) {
+      const geo = createEmitterGeometry(56, (i) => {
+        if (i < 34) {
+          const [vx, vy, vz] = randDir(3.2, 8.5);
+          return { vx, vy, vz, size: 0.55 + Math.random() * 0.6, mode: 0 };
+        }
+        const a = Math.random() * Math.PI * 2;
+        return {
+          vx: Math.cos(a) * 2.1, vy: 0.2, vz: Math.sin(a) * 2.1,
+          phase: a / (Math.PI * 2), size: 0.5, mode: 3
+        };
+      });
+      const mat = makeMaterial(0xbaffc9, 0x16d96e, 0.42, scale, 1.85);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+      return { mats: [mat], geos: [geo] };
+    }
+  },
+
+  doom_heavy: {
+    duration: 0.85,
+    build(group, scale) {
+      const geo = createEmitterGeometry(180, (i) => {
+        if (i < 72) {
+          // Explosive emerald plasma burst
+          const [vx, vy, vz] = randDir(4.5, 13.5);
+          return { vx, vy: Math.abs(vy) * 0.85, vz, size: 0.8 + Math.random() * 0.9, mode: 0 };
+        }
+        if (i < 132) {
+          // Rising double-helix arcane vortex
+          const r = 1.6 + Math.random() * 1.4;
+          return {
+            vx: r, vy: 4.5 + Math.random() * 3.5, vz: 0,
+            phase: (i - 72) / 60, size: 0.95 + Math.random() * 0.7,
+            spin: (i % 2 === 0 ? 1 : -1) * 1.9, mode: 1
+          };
+        }
+        // Expanding arcane ground ring
+        const r = 5.4 + Math.random() * 1.1;
+        return {
+          py: -0.9,
+          vx: r, vy: 0, vz: 0,
+          phase: (i - 132) / 48, size: 1.05, mode: 3
+        };
+      });
+      const mat = makeMaterial(0xd8ffe6, 0x0ed47e, 0.85, scale, 1.95);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      // Rotating arcane energy ring mesh
+      const ringGeo = new THREE.TorusGeometry(2.1 * scale, 0.085 * scale, 8, 36);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x27f584,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = Math.PI / 2;
+      group.add(ring);
+
+      // Vertical lightning spire flashes
+      const boltGeo = new THREE.CylinderGeometry(0.06 * scale, 0.24 * scale, 6.2 * scale, 6, 1, true);
+      const boltMat = new THREE.MeshBasicMaterial({
+        color: 0xb6ffdb,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const bolts = [];
+      for (let b = 0; b < 4; b++) {
+        const bm = new THREE.Mesh(boltGeo, boltMat);
+        const ang = (b / 4) * Math.PI * 2 + Math.random() * 0.6;
+        bm.position.set(Math.cos(ang) * 1.4 * scale, 1.8 * scale, Math.sin(ang) * 1.4 * scale);
+        bm.rotation.z = (Math.random() - 0.5) * 0.45;
+        bm.rotation.x = (Math.random() - 0.5) * 0.45;
+        group.add(bm);
+        bolts.push(bm);
+      }
+
+      return {
+        mats: [mat, ringMat, boltMat],
+        geos: [geo, ringGeo, boltGeo],
+        update(p) {
+          const s = 0.35 + (1 - Math.pow(1 - p, 3)) * 2.1;
+          ring.scale.set(s, s, s);
+          ring.rotation.z = p * 5.2;
+          ringMat.opacity = (1 - p) * 0.92;
+          const bAlpha = Math.max(0, 1 - p * 2.2) * 0.85;
+          boltMat.opacity = bAlpha;
+          for (const bm of bolts) bm.scale.y = 0.7 + p * 0.9;
+        }
+      };
+    }
+  },
+
+  doom_multi: {
+    duration: 0.68,
+    build(group, scale) {
+      const geo = createEmitterGeometry(120, (i) => {
+        if (i < 72) {
+          // Fan-shaped emerald barrage sparks
+          const fan = ((i / 72) - 0.5) * Math.PI * 1.4;
+          const spd = 6.5 + Math.random() * 6.5;
+          return {
+            vx: Math.sin(fan) * spd, vy: (Math.random() - 0.3) * 4.5, vz: Math.cos(fan) * spd,
+            size: 0.72 + Math.random() * 0.65, mode: 0
+          };
+        }
+        // Twin orbiting charge ribbons
+        return {
+          vx: 1.55 + Math.random() * 0.9, vy: 2.2 + Math.random() * 1.8, vz: 0,
+          phase: (i - 72) / 48, size: 0.82,
+          spin: (i % 2 === 0 ? 1 : -1) * 2.8, mode: 1
+        };
+      });
+      const mat = makeMaterial(0x88ffd0, 0x10b981, 0.68, scale, 1.8);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+      return { mats: [mat], geos: [geo] };
+    }
+  },
+
+  doom_ult: {
+    duration: 1.45,
+    build(group, scale) {
+      const geo = createEmitterGeometry(280, (i) => {
+        if (i < 130) {
+          // Sky-piercing helical plasma pillar
+          const r = 1.4 + Math.random() * 2.8;
+          return {
+            py: -0.6,
+            vx: r, vy: 6.5 + Math.random() * 6.5, vz: 0,
+            phase: i / 130, size: 1.05 + Math.random() * 0.9,
+            spin: (i % 2 === 0 ? 1 : -1) * (1.8 + Math.random() * 1.2), mode: 1
+          };
+        }
+        if (i < 200) {
+          // Expanding rune shockwave ring
+          return {
+            py: -0.5,
+            vx: 7.5 + Math.random() * 2.0, vy: 0, vz: 0,
+            phase: (i - 130) / 70, size: 1.15, mode: 3
+          };
+        }
+        // Falling emerald-violet meteor sparks
+        const [vx, , vz] = randDir(2.0, 7.5);
+        return {
+          px: vx * 0.6, py: 5.5 + Math.random() * 3.5, pz: vz * 0.6,
+          vx: vx * 0.65, vy: 0.4 + Math.random() * 1.4, vz: vz * 0.65,
+          size: 0.9 + Math.random() * 0.8, mode: 4
+        };
+      });
+      const mat = makeMaterial(0x27f584, 0x9b5de5, 1.45, scale, 2.0);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      // Counter-rotating dual arcane halos
+      const ringGeo1 = new THREE.TorusGeometry(2.6 * scale, 0.1 * scale, 8, 42);
+      const ringMat1 = new THREE.MeshBasicMaterial({
+        color: 0x27f584, transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const ring1 = new THREE.Mesh(ringGeo1, ringMat1);
+      ring1.rotation.x = Math.PI / 2;
+      group.add(ring1);
+
+      const ringGeo2 = new THREE.TorusGeometry(3.4 * scale, 0.08 * scale, 8, 42);
+      const ringMat2 = new THREE.MeshBasicMaterial({
+        color: 0xb066ff, transparent: true, opacity: 0.85,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const ring2 = new THREE.Mesh(ringGeo2, ringMat2);
+      ring2.rotation.x = Math.PI / 2;
+      group.add(ring2);
+
+      // Central vortex energy column
+      const colGeo = new THREE.CylinderGeometry(0.65 * scale, 1.85 * scale, 14 * scale, 16, 1, true);
+      const colMat = new THREE.MeshBasicMaterial({
+        color: 0x27f584, transparent: true, opacity: 0.42,
+        side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const col = new THREE.Mesh(colGeo, colMat);
+      col.position.y = 6.2 * scale;
+      group.add(col);
+
+      return {
+        mats: [mat, ringMat1, ringMat2, colMat],
+        geos: [geo, ringGeo1, ringGeo2, colGeo],
+        update(p) {
+          const ease = 1 - Math.pow(1 - p, 3);
+          ring1.scale.setScalar(0.35 + ease * 2.2);
+          ring1.rotation.z = p * 4.5;
+          ringMat1.opacity = (1 - p) * 0.95;
+
+          ring2.scale.setScalar(0.5 + ease * 2.6);
+          ring2.rotation.z = -p * 3.8;
+          ring2.position.y = p * 2.8 * scale;
+          ringMat2.opacity = (1 - p) * 0.82;
+
+          col.scale.set(0.45 + ease * 1.15, 1.0, 0.45 + ease * 1.15);
+          colMat.opacity = Math.sin(p * Math.PI) * 0.48;
+        }
+      };
+    }
+  },
+
+  doom_void: {
+    duration: 1.35,
+    build(group, scale) {
+      const geo = createEmitterGeometry(180, (i) => {
+        if (i < 120) {
+          // Dark-matter inward spiraling motes
+          return {
+            vx: 3.2 + Math.random() * 2.8, vy: (Math.random() - 0.5) * 3.2, vz: 0,
+            phase: i / 120, size: 0.85 + Math.random() * 0.75,
+            spin: 1.9 + Math.random() * 1.2, mode: 2
+          };
+        }
+        // Pulsing event-horizon ring
+        return {
+          vx: 3.9 + Math.random() * 0.6, vy: 0, vz: 0,
+          phase: (i - 120) / 60, size: 0.95, mode: 3
+        };
+      });
+      const mat = makeMaterial(0x7c3aed, 0x10b981, 1.35, scale, 1.85);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const coreGeo = new THREE.SphereGeometry(0.95 * scale, 16, 16);
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: 0x090414, transparent: true, opacity: 0.88
+      });
+      const core = new THREE.Mesh(coreGeo, coreMat);
+      core.position.y = 1.1 * scale;
+      group.add(core);
+
+      const rimGeo = new THREE.TorusGeometry(1.55 * scale, 0.09 * scale, 8, 36);
+      const rimMat = new THREE.MeshBasicMaterial({
+        color: 0xa855f7, transparent: true, opacity: 0.92,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const rim = new THREE.Mesh(rimGeo, rimMat);
+      rim.position.y = 1.1 * scale;
+      rim.rotation.x = Math.PI / 2;
+      group.add(rim);
+
+      return {
+        mats: [mat, coreMat, rimMat],
+        geos: [geo, coreGeo, rimGeo],
+        update(p) {
+          const pulse = Math.sin(p * Math.PI);
+          core.scale.setScalar(0.4 + pulse * 1.05);
+          coreMat.opacity = pulse * 0.88;
+          rim.scale.setScalar(0.5 + p * 1.85);
+          rim.rotation.y = p * 5.0;
+          rim.rotation.z = p * 2.5;
+          rimMat.opacity = (1 - p) * 0.95;
+        }
+      };
+    }
+  },
+
+  doom_shield: {
+    duration: 0.95,
+    build(group, scale) {
+      const geo = createEmitterGeometry(140, (i) => {
+        if (i < 80) {
+          const th = Math.random() * Math.PI * 2;
+          const ph = Math.acos(2 * Math.random() - 1);
+          const r = 1.85;
+          return {
+            px: Math.sin(ph) * Math.cos(th) * r * scale,
+            py: Math.cos(ph) * r * scale,
+            pz: Math.sin(ph) * Math.sin(th) * r * scale,
+            vx: r * 1.25, vy: 1.4, vz: 0,
+            phase: i / 80, size: 0.72, mode: 1
+          };
+        }
+        return {
+          vx: 3.1 + Math.random() * 0.4, vy: 0, vz: 0,
+          phase: (i - 80) / 60, size: 0.92, mode: 3
+        };
+      });
+      const mat = makeMaterial(0x6ee7b7, 0x22c55e, 0.95, scale, 1.85);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const domeGeo = new THREE.IcosahedronGeometry(1.75 * scale, 1);
+      const domeMat = new THREE.MeshBasicMaterial({
+        color: 0x27f584, wireframe: true, transparent: true, opacity: 0.72,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const dome = new THREE.Mesh(domeGeo, domeMat);
+      group.add(dome);
+
+      return {
+        mats: [mat, domeMat],
+        geos: [geo, domeGeo],
+        update(p) {
+          dome.scale.setScalar(0.65 + (1 - Math.pow(1 - p, 3)) * 1.05);
+          dome.rotation.y = p * 2.4;
+          dome.rotation.x = p * 1.2;
+          domeMat.opacity = (1 - p) * 0.78;
+        }
+      };
+    }
+  },
+
+  doom_swap: {
+    duration: 0.78,
+    build(group, scale) {
+      const geo = createEmitterGeometry(140, (i) => {
+        if (i < 88) {
+          // Emerald-gold vertical teleport rift spiral
+          return {
+            py: -0.9,
+            vx: 1.15 + Math.random() * 1.2, vy: 5.5 + Math.random() * 3.0, vz: 0,
+            phase: i / 88, size: 0.85 + Math.random() * 0.6,
+            spin: (i % 2 === 0 ? 1 : -1) * 3.6, mode: 1
+          };
+        }
+        return {
+          py: -0.5,
+          vx: 4.5 + Math.random() * 0.8, vy: 0, vz: 0,
+          phase: (i - 88) / 52, size: 0.9, mode: 3
+        };
+      });
+      const mat = makeMaterial(0x27f584, 0xfacc15, 0.78, scale, 2.0);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const portalGeo = new THREE.TorusGeometry(1.5 * scale, 0.08 * scale, 8, 32);
+      const portalMat = new THREE.MeshBasicMaterial({
+        color: 0xfde047, transparent: true, opacity: 0.9,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const portal = new THREE.Mesh(portalGeo, portalMat);
+      portal.rotation.x = Math.PI / 2;
+      group.add(portal);
+
+      return {
+        mats: [mat, portalMat],
+        geos: [geo, portalGeo],
+        update(p) {
+          portal.scale.setScalar(0.35 + p * 1.9);
+          portal.position.y = p * 2.2 * scale;
+          portalMat.opacity = (1 - p) * 0.92;
+        }
+      };
+    }
+  }
+};
+
+export class DoomParticleVFX {
+  constructor(scene) {
+    this.scene = scene;
+    this.active = [];
+  }
+
+  has(key) {
+    return Object.prototype.hasOwnProperty.call(DOOM_RECIPES, key);
+  }
+
+  play(key, x, y, z, scale = 1.0) {
+    const recipe = DOOM_RECIPES[key];
+    if (!recipe || !this.scene) return false;
+
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+    const built = recipe.build(group, scale);
+    this.scene.add(group);
+
+    this.active.push({
+      group,
+      elapsed: 0,
+      duration: recipe.duration,
+      mats: built.mats || [],
+      geos: built.geos || [],
+      updateFn: built.update || null
+    });
+    return true;
+  }
+
+  update(dt) {
+    if (!this.active.length) return;
+    for (let i = this.active.length - 1; i >= 0; i--) {
+      const fx = this.active[i];
+      fx.elapsed += dt;
+      const p = Math.min(1, fx.elapsed / fx.duration);
+
+      for (const m of fx.mats) {
+        if (m.uniforms && m.uniforms.uTime) {
+          m.uniforms.uTime.value = fx.elapsed;
+        }
+      }
+      if (fx.updateFn) fx.updateFn(p, fx.elapsed);
+
+      if (fx.elapsed >= fx.duration) {
+        this.scene.remove(fx.group);
+        for (const g of fx.geos) g.dispose();
+        for (const m of fx.mats) m.dispose();
+        this.active.splice(i, 1);
+      }
+    }
+  }
+
+  dispose() {
+    for (const fx of this.active) {
+      this.scene.remove(fx.group);
+      for (const g of fx.geos) g.dispose();
+      for (const m of fx.mats) m.dispose();
+    }
+    this.active.length = 0;
+  }
+}
