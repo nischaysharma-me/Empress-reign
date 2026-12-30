@@ -11,6 +11,7 @@ import { PowersManager, SIGNATURE_POWERS } from './powers.js';
 import { MobileControls } from './mobile.js';
 import { HYBRID_CREATURES, HYBRID_BY_ID, spawnHybridCreature } from './creatures.js';
 import { CHARACTER_LIBRARY, LIBRARY_BY_ID, getCharacterConfig } from './roster.js';
+import { bakeCharacterPortraits } from './previews.js';
 
 const ROSTER_NAMES = {
   doom: ['DOOMBOT ALPHA', 'DOOMBOT IRON', 'LATVERIAN GUARD'],
@@ -77,6 +78,7 @@ class BattleRoyaleGame {
     this.selectedChar = 'doom';
     this.selectedRoster = new Set(CHARACTER_LIBRARY.map(c => c.id)); // multi-select library pool
     this.libraryFilter = 'all';
+    this.charPortraits = {};
     this.selectedMode = 'royale'; // royale | duel | practice
     this.practiceFastCd = true;
     this.practiceTargets = [];
@@ -224,6 +226,12 @@ class BattleRoyaleGame {
     this.physics.syncArenaObstacles(this.arena.obstacles);
     this._buildShowcase();
     this._updateWfcLabel();
+    // Bake full-body 3D hero portraits for all 8 characters in the Character Library!
+    try {
+      this.charPortraits = bakeCharacterPortraits(this.renderer, this.chars, this.scene.environment);
+    } catch (err) {
+      console.warn('Could not bake character portraits:', err);
+    }
     // Pre-compile all Blast/VFX shaders & crater texture during loading so first Blast never lags!
     this.chargeOrb.visible = true;
     this.fx.prewarm(this.renderer, this.camera);
@@ -845,12 +853,15 @@ class BattleRoyaleGame {
       const shPct = Math.round((c.maxShield / 120) * 100);
       const spPct = Math.round((c.moveSpeed / 15) * 100);
 
+      const portraitUrl = this.charPortraits[c.id] || '';
       card.innerHTML = `
         <div class="lib-card-top">
-          <div class="lib-emblem">${c.emblem}</div>
+          <div class="lib-badge">${c.badge}</div>
           <div class="lib-check">${included ? '✓' : ''}</div>
         </div>
-        <div class="lib-badge">${c.badge}</div>
+        <div class="lib-portrait-wrap">
+          ${portraitUrl ? `<img class="lib-portrait" src="${portraitUrl}" alt="${c.name}" />` : `<div class="lib-emblem">${c.emblem}</div>`}
+        </div>
         <div class="lib-name">${c.name}</div>
         <div class="lib-desc">${c.desc}</div>
         <div class="lib-stats">

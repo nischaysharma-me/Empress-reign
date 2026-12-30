@@ -470,6 +470,45 @@ html, body {
   gap: 8px;
 }
 
+.lib-portrait-wrap {
+  width: 100%;
+  height: 148px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 50% 62%, rgba(255, 255, 255, 0.08) 0%, rgba(7, 10, 20, 0.85) 75%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+
+.lib-portrait-wrap::after {
+  content: '';
+  position: absolute;
+  inset: auto 18% 6px 18%;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent, var(--doom));
+  opacity: 0.25;
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+.lib-portrait {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  position: relative;
+  z-index: 1;
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.75));
+  transition: transform 0.18s ease;
+}
+
+.lib-card:hover .lib-portrait {
+  transform: scale(1.06);
+}
+
 .lib-emblem {
   width: 34px;
   height: 34px;
@@ -594,6 +633,7 @@ html, body {
   .lib-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .lib-portrait-wrap { height: 112px; }
   .lib-shell { padding: 10px 12px; max-height: 94dvh; }
 }
 
