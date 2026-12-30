@@ -13,6 +13,7 @@ import { HYBRID_CREATURES, HYBRID_BY_ID, spawnHybridCreature } from './creatures
 import { CHARACTER_LIBRARY, LIBRARY_BY_ID, getCharacterConfig } from './roster.js';
 import { bakeCharacterPortraits } from './previews.js';
 import { EffekseerManager } from './effekseer.js';
+import { YukaAIManager } from './ai.js';
 
 const ROSTER_NAMES = {
   doom: ['DOOMBOT ALPHA', 'DOOMBOT IRON', 'LATVERIAN GUARD'],
@@ -73,6 +74,7 @@ class BattleRoyaleGame {
     this.physics = new JoltPhysicsWorld(this.scene);
     this.powers = new PowersManager(this.scene);
     this.effekseer = new EffekseerManager(this.renderer, this.scene);
+    this.ai = new YukaAIManager();
     this.mobile = new MobileControls(this);
     this.ui.onSignatureClick = (idx) => this._triggerSignatureByIndex(idx);
 
@@ -306,6 +308,15 @@ class BattleRoyaleGame {
         sound.unlock();
         this.selectedMode = btn.dataset.mode;
         document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    document.querySelectorAll('.diff-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        sound.unlock();
+        const diff = btn.dataset.diff;
+        this.ai.setDifficulty(diff);
+        document.querySelectorAll('.diff-btn').forEach(b => b.classList.toggle('active', b === btn));
       });
     });
 
@@ -610,6 +621,7 @@ class BattleRoyaleGame {
       }
     }
     this.fighters = [];
+    this.ai.clear();
     this.physics.clearProps();
 
     for (let i = 0; i < MAX_PROJECTILES; i++) {
@@ -969,36 +981,45 @@ class BattleRoyaleGame {
       return;
     }
 
-    p.sigCds[def.id] = def.cd;
-    sound.unlock();
+    this._triggerSignaturePower(p, def, null);
+  }
 
-    if (p.id === 'empress') {
+  _triggerSignaturePower(actor, def, aiDir = null) {
+    if (!actor || !actor.alive || !def || def.passive) return;
+    const isPlayer = actor === this.player;
+    const cdScale = isPlayer ? 1.0 : this.ai.getDifficultyConfig().sigCdScale;
+    actor.sigCds[def.id] = def.cd * cdScale;
+    if (isPlayer) sound.unlock();
+
+    if (actor.id === 'empress') {
       if (def.id === 'dimension') {
-        this.effekseer.play('empress_dim', p.x, p.y + 1.2, p.z, 1.4);
+        this.effekseer.play('empress_dim', actor.x, actor.y + 1.2, actor.z, 1.4);
         this.powers.activateDimension(6.0);
-        p.powerTimer = Math.max(p.powerTimer, 6.0);
-        p.invulnTimer = Math.max(p.invulnTimer, 6.0); // Cannot be hit by anybody during full Dimension Swap!
-        this.fx.shockwave({ x: p.x, y: 0.4, z: p.z }, 0xc77dff, 22, 0.65);
+        actor.powerTimer = Math.max(actor.powerTimer, 6.0);
+        actor.invulnTimer = Math.max(actor.invulnTimer, 6.0); // Cannot be hit by anybody during full Dimension Swap!
+        this.fx.shockwave({ x: actor.x, y: 0.4, z: actor.z }, 0xc77dff, 22, 0.65);
         sound.ult(false);
-        this.screenShake = Math.max(this.screenShake, 0.4);
-        this.ui.showBanner('MIRROR DIMENSION — UNHITTABLE!', 1700);
+        if (isPlayer) this.screenShake = Math.max(this.screenShake, 0.4);
+        this.ui.showBanner(isPlayer ? 'MIRROR DIMENSION — UNHITTABLE!' : `${actor.name}: MIRROR DIMENSION!`, 1600);
       } else if (def.id === 'fly') {
-        p.flyTimer = 7.5;
-        this.fx.shockwave({ x: p.x, y: p.y + 0.3, z: p.z }, 0xffd166, 6.5, 0.4);
+        actor.flyTimer = isPlayer ? 7.5 : 6.0;
+        this.fx.shockwave({ x: actor.x, y: actor.y + 0.3, z: actor.z }, 0xffd166, 6.5, 0.4);
         sound.dash();
-        this.ui.showBanner('ROYAL FLIGHT — SPACE/CTRL', 1400);
+        this.ui.showBanner(isPlayer ? 'ROYAL FLIGHT — SPACE/CTRL' : `${actor.name} TAKES FLIGHT!`, 1300);
       } else if (def.id === 'golems') {
-        this.effekseer.play('empress_golem', p.x, p.y + 0.5, p.z, 1.2);
-        this.powers.spawnStoneMonsters(p, 2, this.arena);
-        this.fx.shockwave({ x: p.x, y: 0.3, z: p.z }, 0xc77dff, 7.5, 0.45);
-        this.fx.breakFloor(p.x, p.z, 6.2, 10);
+        this.effekseer.play('empress_golem', actor.x, actor.y + 0.5, actor.z, 1.2);
+        this.powers.spawnStoneMonsters(actor, isPlayer ? 2 : 1, this.arena);
+        this.fx.shockwave({ x: actor.x, y: 0.3, z: actor.z }, 0xc77dff, 7.5, 0.45);
+        this.fx.breakFloor(actor.x, actor.z, 6.2, 10);
         sound.heavy(false);
-        this.ui.showBanner('STONE MONSTERS SUMMONED!', 1400);
+        this.ui.showBanner(isPlayer ? 'STONE MONSTERS SUMMONED!' : `${actor.name} SUMMONED A GOLEM!`, 1400);
       } else if (def.id === 'fireballs') {
-        const dir = this._findAutoShootDir(p, _v4) ? _v4 : this._getAimDirection(p, _aimVec);
-        this._spawnProjectileBatch(p, 5, dir, 0.52, {
+        const dir = aiDir
+          ? aiDir.clone()
+          : (this._findAutoShootDir(actor, _v4) ? _v4 : this._getAimDirection(actor, _aimVec));
+        this._spawnProjectileBatch(actor, 5, dir, 0.52, {
           speed: 58,
-          damage: 34,
+          damage: isPlayer ? 34 : 22,
           radius: 0.58,
           splash: 6.2,
           color: 0xffd166,
@@ -1006,16 +1027,18 @@ class BattleRoyaleGame {
           heavy: true
         });
         sound.releaseCharged(false, 0.95);
-        this.screenShake = Math.max(this.screenShake, 0.35);
-        this.ui.showBanner('HITTING FIREBALLS ×5!', 1100);
+        if (isPlayer) {
+          this.screenShake = Math.max(this.screenShake, 0.35);
+          this.ui.showBanner('HITTING FIREBALLS ×5!', 1100);
+        }
       }
-    } else if (p.id === 'doom') {
+    } else if (actor.id === 'doom') {
       if (def.id === 'void') {
-        this.effekseer.play('doom_void', p.x, p.y + 0.4, p.z, 1.6);
-        this.powers.spawnVoid(p, p.x, p.z, 9.5, 6.5);
-        this.fx.shockwave({ x: p.x, y: 0.3, z: p.z }, 0x27f584, 11.0, 0.55);
+        this.effekseer.play('doom_void', actor.x, actor.y + 0.4, actor.z, 1.6);
+        this.powers.spawnVoid(actor, actor.x, actor.z, 9.5, 6.5);
+        this.fx.shockwave({ x: actor.x, y: 0.3, z: actor.z }, 0x27f584, 11.0, 0.55);
         sound.shield();
-        this.ui.showBanner('NULL-VOID SANCTUARY!', 1500);
+        this.ui.showBanner(isPlayer ? 'NULL-VOID SANCTUARY!' : `${actor.name}: NULL-VOID DOME!`, 1400);
       } else if (def.id === 'swap') {
         // Only allow swapping with LIVING entities:
         // opponents, opponent clones, Doom's own clones, or golems (never non-living objects!)
@@ -1025,8 +1048,8 @@ class BattleRoyaleGame {
 
         for (let i = 0; i < this.fighters.length; i++) {
           const f = this.fighters[i];
-          if (!f.alive || f === p) continue;
-          const d = Math.hypot(f.x - p.x, f.z - p.z);
+          if (!f.alive || f === actor) continue;
+          const d = Math.hypot(f.x - actor.x, f.z - actor.z);
           if (d < bestDist) {
             bestDist = d;
             swapFighter = f;
@@ -1036,7 +1059,7 @@ class BattleRoyaleGame {
         for (let i = 0; i < this.powers.golems.length; i++) {
           const g = this.powers.golems[i];
           if (g.hp <= 0) continue;
-          const d = Math.hypot(g.x - p.x, g.z - p.z);
+          const d = Math.hypot(g.x - actor.x, g.z - actor.z);
           if (d < bestDist) {
             bestDist = d;
             swapGolem = g;
@@ -1045,12 +1068,12 @@ class BattleRoyaleGame {
         }
 
         if (swapFighter || swapGolem) {
-          const ax = p.x, ay = p.y, az = p.z;
+          const ax = actor.x, ay = actor.y, az = actor.z;
           const bx = swapFighter ? swapFighter.x : swapGolem.x;
           const by = swapFighter ? swapFighter.y : (swapGolem.y || 0);
           const bz = swapFighter ? swapFighter.z : swapGolem.z;
 
-          this.physics.setFighterPosition(p, bx, by, bz);
+          this.physics.setFighterPosition(actor, bx, by, bz);
           if (swapFighter) {
             this.physics.setFighterPosition(swapFighter, ax, ay, az);
           } else if (swapGolem) {
@@ -1059,27 +1082,28 @@ class BattleRoyaleGame {
             swapGolem.group.position.set(ax, 0, az);
           }
 
-          // Flip camera & facing opposite to lock straight onto the swapped target!
           const lockYaw = Math.atan2(-(ax - bx), -(az - bz));
-          this.camYaw = lockYaw;
-          this.camPitch = 0.18;
-          p.yaw = lockYaw;
+          actor.yaw = lockYaw;
           if (swapFighter) swapFighter.yaw = lockYaw + Math.PI;
           if (swapGolem) swapGolem.yaw = lockYaw + Math.PI;
 
-          // Snap camera immediately so the lock feels crisp with zero whip-lag
-          const camDist = 8.4;
-          const cosP = Math.cos(this.camPitch);
-          const sinP = Math.sin(this.camPitch);
-          _camTarget.set(p.x, p.y + 2.05, p.z);
-          _camRight.set(Math.cos(lockYaw), 0, -Math.sin(lockYaw));
-          _camOffset.set(
-            Math.sin(lockYaw) * cosP * camDist,
-            sinP * camDist + 0.65,
-            Math.cos(lockYaw) * cosP * camDist
-          ).addScaledVector(_camRight, 0.9);
-          this.camera.position.copy(_camTarget).add(_camOffset);
-          this.camera.lookAt(ax, ay + 1.45, az);
+          // Snap camera ONLY when player Doom casts Swap
+          if (isPlayer) {
+            this.camYaw = lockYaw;
+            this.camPitch = 0.18;
+            const camDist = 8.4;
+            const cosP = Math.cos(this.camPitch);
+            const sinP = Math.sin(this.camPitch);
+            _camTarget.set(actor.x, actor.y + 2.05, actor.z);
+            _camRight.set(Math.cos(lockYaw), 0, -Math.sin(lockYaw));
+            _camOffset.set(
+              Math.sin(lockYaw) * cosP * camDist,
+              sinP * camDist + 0.65,
+              Math.cos(lockYaw) * cosP * camDist
+            ).addScaledVector(_camRight, 0.9);
+            this.camera.position.copy(_camTarget).add(_camOffset);
+            this.camera.lookAt(ax, ay + 1.45, az);
+          }
 
           this.fx.shockwave({ x: ax, y: 0.4, z: az }, 0x27f584, 6.5, 0.42);
           this.fx.shockwave({ x: bx, y: 0.4, z: bz }, 0x27f584, 6.5, 0.42);
@@ -1087,18 +1111,21 @@ class BattleRoyaleGame {
           this.effekseer.play('doom_swap', ax, ay + 1.1, az, 1.15);
           this.effekseer.play('doom_swap', bx, by + 1.1, bz, 1.25);
           sound.dash();
-          const targetLabel = swapFighter ? swapFighter.name : 'STONE GOLEM';
-          this.ui.showBanner(`SWAPPED & LOCKED: ${targetLabel}!`, 1300);
+          if (isPlayer) {
+            const targetLabel = swapFighter ? swapFighter.name : 'STONE GOLEM';
+            this.ui.showBanner(`SWAPPED & LOCKED: ${targetLabel}!`, 1300);
+          }
         } else {
-          // No living target available — refund cooldown instead of swapping with non-living objects
-          p.sigCds.swap = 0.5;
-          this.ui.showBanner('NO LIVING TARGET TO SWAP!', 1100);
+          actor.sigCds.swap = 1.0;
+          if (isPlayer) this.ui.showBanner('NO LIVING TARGET TO SWAP!', 1100);
         }
       } else if (def.id === 'fireballs') {
-        const dir = this._findAutoShootDir(p, _v4) ? _v4 : this._getAimDirection(p, _aimVec);
-        this._spawnProjectileBatch(p, 3, dir, 0.34, {
+        const dir = aiDir
+          ? aiDir.clone()
+          : (this._findAutoShootDir(actor, _v4) ? _v4 : this._getAimDirection(actor, _aimVec));
+        this._spawnProjectileBatch(actor, 3, dir, 0.34, {
           speed: 52,
-          damage: 44,
+          damage: isPlayer ? 44 : 26,
           radius: 0.78,
           splash: 8.5,
           color: 0x56ff9f,
@@ -1106,35 +1133,38 @@ class BattleRoyaleGame {
           heavy: true
         });
         sound.releaseCharged(true, 1.0);
-        this.screenShake = Math.max(this.screenShake, 0.42);
-        this.ui.showBanner('INFERNAL FIREBALLS ×3!', 1100);
+        if (isPlayer) {
+          this.screenShake = Math.max(this.screenShake, 0.42);
+          this.ui.showBanner('INFERNAL FIREBALLS ×3!', 1100);
+        }
       } else if (def.id === 'clone') {
-        for (let i = 0; i < 2; i++) {
-          const a = p.yaw + (i === 0 ? -0.9 : 0.9);
-          const safe = this.arena.resolveMovement(p.x - Math.sin(a) * 3.5, p.z - Math.cos(a) * 3.5, 1.1);
+        const count = isPlayer ? 2 : 1;
+        for (let i = 0; i < count; i++) {
+          const a = actor.yaw + (i === 0 ? -0.9 : 0.9);
+          const safe = this.arena.resolveMovement(actor.x - Math.sin(a) * 3.5, actor.z - Math.cos(a) * 3.5, 1.1);
           const clone = this._createFighter('doom', {
             name: `DOOM CLONE ${i + 1}`,
             isPlayer: false,
             isClone: true,
-            teamOwner: p,
+            teamOwner: actor,
             tint: 0x00ffaa,
             x: safe.x,
             z: safe.z,
-            yaw: p.yaw
+            yaw: actor.yaw
           });
           clone.despawnTimer = 18;
           this.fx.shockwave({ x: safe.x, y: 0.3, z: safe.z }, 0x00ffaa, 4.5, 0.4);
         }
         sound.ult(true);
-        this.ui.showBanner('DOOMBOT CLONES DEPLOYED!', 1400);
+        this.ui.showBanner(isPlayer ? 'DOOMBOT CLONES DEPLOYED!' : `${actor.name} DEPLOYED A CLONE!`, 1300);
       } else if (def.id === 'infshield') {
-        this.effekseer.play('doom_shield', p.x, p.y + 1.2, p.z, 1.25);
-        p.infShieldTimer = 8.0;
-        p.shield = p.maxShield;
-        p.inst.shieldDome.visible = true;
-        this.fx.shockwave({ x: p.x, y: 0.5, z: p.z }, 0xffd166, 8.5, 0.55);
+        this.effekseer.play('doom_shield', actor.x, actor.y + 1.2, actor.z, 1.25);
+        actor.infShieldTimer = isPlayer ? 8.0 : 5.5;
+        actor.shield = actor.maxShield;
+        actor.inst.shieldDome.visible = true;
+        this.fx.shockwave({ x: actor.x, y: 0.5, z: actor.z }, 0xffd166, 8.5, 0.55);
         sound.shield();
-        this.ui.showBanner('INFINITE SHIELD ACTIVE!', 1500);
+        this.ui.showBanner(isPlayer ? 'INFINITE SHIELD ACTIVE!' : `${actor.name}: INFINITE SHIELD!`, 1400);
       }
     }
   }
@@ -1366,6 +1396,7 @@ class BattleRoyaleGame {
     };
     this.fighters.push(fighter);
     this.physics.addFighter(fighter);
+    if (!fighter.isPlayer) this.ai.register(fighter);
     return fighter;
   }
 
@@ -1886,14 +1917,9 @@ class BattleRoyaleGame {
   _updateAI(f, dt) {
     if (!f.alive || f.isPlayer) return;
 
-    f.aiDecisionTimer -= dt;
-    if (f.aiDecisionTimer <= 0) {
-      f.aiDecisionTimer = 1.6 + Math.random() * 1.4;
-      if (Math.random() < 0.38) f.aiStrafeDir *= -1;
-    }
-
+    const diff = this.ai.getDifficultyConfig();
     const distFromZone = Math.hypot(f.x - this.arena.storm.targetCenterX, f.z - this.arena.storm.targetCenterZ);
-    const inStorm = this.arena.isInsideStorm(f.x, f.z);
+    const inStorm = this.arena.isInsideStorm(f.x, f.z) || distFromZone > this.arena.storm.radius * 0.88;
 
     let target = null;
     let bestDist = Infinity;
@@ -1919,25 +1945,64 @@ class BattleRoyaleGame {
       }
     }
 
-    _v1.set(0, 0, 0); // move accumulator
-    if (inStorm || distFromZone > this.arena.storm.radius * 0.88) {
-      _v2.set(this.arena.storm.targetCenterX - f.x, 0, this.arena.storm.targetCenterZ - f.z).normalize();
-      _v1.addScaledVector(_v2, 1.3);
-    } else if (f.hp < f.maxHp * 0.55) {
-      let nearLoot = null;
-      let ld = 30;
+    // Detect nearest heal pickup when hurt
+    const needRetreat = f.hp < f.maxHp * diff.retreatHpPct;
+    let healLoot = null;
+    if (needRetreat) {
+      let ld = 36;
       for (let i = 0; i < this.arena.loot.length; i++) {
         const l = this.arena.loot[i];
         if (!l.active || l.type !== 'heal') continue;
         const d = Math.hypot(l.x - f.x, l.z - f.z);
         if (d < ld) {
           ld = d;
-          nearLoot = l;
+          healLoot = l;
         }
       }
-      if (nearLoot) {
-        _v1.set(nearLoot.x - f.x, 0, nearLoot.z - f.z).normalize();
+    }
+
+    // Detect incoming enemy projectile to trigger Yuka evade steering!
+    let threatPos = null;
+    let threatDist = 11.5;
+    for (let i = 0; i < MAX_PROJECTILES; i++) {
+      const pr = this.projectilePool[i];
+      if (!pr.active || pr.owner === f || pr.owner === f.teamOwner) continue;
+      const dx = f.x - pr.pos.x;
+      const dz = f.z - pr.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d < threatDist) {
+        const approach = dx * pr.vel.x + dz * pr.vel.z;
+        if (approach > 0) {
+          threatDist = d;
+          threatPos = pr.pos;
+        }
       }
+    }
+    const incomingThreat = Boolean(threatPos && Math.random() < diff.dodgeChance);
+
+    const dimSlow = this.powers.dimensionTimer > 0 && f.id !== 'empress' ? 0.65 : 1.0;
+
+    // Run Yuka Steering Behaviors + 5-State FSM
+    const steer = this.ai.computeSteering(f, dt, {
+      target,
+      targetDist: target ? bestDist : 999,
+      healLoot,
+      stormCenter: { x: this.arena.storm.targetCenterX, z: this.arena.storm.targetCenterZ },
+      inStorm,
+      needRetreat,
+      incomingThreat,
+      threatPos,
+      dimSlow
+    });
+
+    f.moveX = 0;
+    f.moveZ = 0;
+    if (f.dashTimer > 0) {
+      f.moveX = f.dashDir.x * f.cfg.dashSpeed * 0.85;
+      f.moveZ = f.dashDir.z * f.cfg.dashSpeed * 0.85;
+    } else {
+      f.moveX = steer.x;
+      f.moveZ = steer.z;
     }
 
     if (target) {
@@ -1945,59 +2010,73 @@ class BattleRoyaleGame {
       const dist = _v2.length();
       if (dist > 0.01) {
         _v2.divideScalar(dist);
-        _v3.set(-_v2.z, 0, _v2.x); // perp
+        _v3.set(-_v2.z, 0, _v2.x);
 
         const desiredYaw = Math.atan2(-_v2.x, -_v2.z);
-        let diff = desiredYaw - f.yaw;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        f.yaw += diff * Math.min(1, dt * 6);
+        let diffYaw = desiredYaw - f.yaw;
+        while (diffYaw > Math.PI) diffYaw -= Math.PI * 2;
+        while (diffYaw < -Math.PI) diffYaw += Math.PI * 2;
+        f.yaw += diffYaw * Math.min(1, dt * 7.5);
 
-        if (_v1.lengthSq() < 0.1) {
-          if (dist > 22) _v1.add(_v2);
-          else if (dist < 10) _v1.addScaledVector(_v2, -0.8);
-          _v1.addScaledVector(_v3, f.aiStrafeDir * 0.85);
-        }
-
-        const spread = f.isClone ? 2.4 : 1.1;
+        const spread = (f.isClone ? 1.8 : 1.0) * diff.aimSpread;
+        const leadT = Math.min(0.45, dist / 60);
+        const aimX = target.x + (target.curMoveX || 0) * leadT;
+        const aimZ = target.z + (target.curMoveZ || 0) * leadT;
         _v4.set(
-          target.x - f.x + (Math.random() - 0.5) * spread,
+          aimX - f.x + (Math.random() - 0.5) * spread,
           (target.y + 1.3) - (f.y + 1.55),
-          target.z - f.z + (Math.random() - 0.5) * spread
+          aimZ - f.z + (Math.random() - 0.5) * spread
         ).normalize();
 
-        if (dist < 46) {
-          if (f.cds.primary <= 0 && Math.random() < (f.isRivalBoss ? 0.1 : 0.065)) {
+        // Standard attacks scaled by difficulty
+        if (dist < 48) {
+          if (f.cds.primary <= 0 && Math.random() < (f.isRivalBoss ? diff.primaryChance * 1.15 : diff.primaryChance)) {
             this._tryPrimary(f, _v4);
           }
-          if (f.cds.heavy <= 0 && dist < 34 && Math.random() < 0.028) {
+          if (f.cds.heavy <= 0 && dist < 36 && Math.random() < diff.heavyChance) {
             this._tryHeavy(f, _v4);
           }
         }
-        if (dist < 14 && f.cds.ult <= 0 && Math.random() < 0.02) {
+        if (dist < 16 && f.cds.ult <= 0 && Math.random() < diff.ultChance) {
           this._tryUlt(f);
         }
-        if (f.hp < f.maxHp * 0.45 && f.cds.shield <= 0) {
+        if (needRetreat && f.cds.shield <= 0) {
           this._tryShield(f);
         }
-        if (f.cds.dash <= 0 && Math.random() < 0.0025) {
-          _v3.multiplyScalar(f.aiStrafeDir);
+        if (f.cds.dash <= 0 && (steer.state === 'evade' || Math.random() < diff.dashChance)) {
+          _v3.multiplyScalar(Math.random() > 0.5 ? 1 : -1);
           this._tryDash(f, _v3);
         }
-      }
-    }
 
-    const dimSlow = this.powers.dimensionTimer > 0 && f.id !== 'empress' ? 0.65 : 1.0;
-    const aiSpeed = f.cfg.moveSpeed * (f.isClone ? 0.58 : (f.isRivalBoss ? 0.7 : 0.64)) * dimSlow;
-    f.moveX = 0;
-    f.moveZ = 0;
-    if (f.dashTimer > 0) {
-      f.moveX = f.dashDir.x * f.cfg.dashSpeed * 0.82;
-      f.moveZ = f.dashDir.z * f.cfg.dashSpeed * 0.82;
-    } else if (_v1.lengthSq() > 0.001) {
-      _v1.normalize();
-      f.moveX = _v1.x * aiSpeed;
-      f.moveZ = _v1.z * aiSpeed;
+        // Signature Superpowers for BOTH AI Empress Reign AND AI Doctor Doom!
+        if (!f.isClone && (f.id === 'empress' || f.id === 'doom') && dist < 44) {
+          const sigList = SIGNATURE_POWERS[f.id] || [];
+          for (let s = 0; s < sigList.length; s++) {
+            const def = sigList[s];
+            if (!def || def.passive) continue;
+            if ((f.sigCds[def.id] || 0) > 0) continue;
+
+            let trigger = false;
+            if (f.id === 'empress') {
+              if (def.id === 'dimension' && (needRetreat || steer.state === 'evade') && Math.random() < diff.sigChance * 2.4) trigger = true;
+              else if (def.id === 'fly' && f.flyTimer <= 0 && dist > 10 && Math.random() < diff.sigChance * 1.2) trigger = true;
+              else if (def.id === 'golems' && this.powers.golems.length < 4 && Math.random() < diff.sigChance * 1.6) trigger = true;
+              else if (def.id === 'fireballs' && dist < 38 && Math.random() < diff.sigChance * 1.8) trigger = true;
+            } else if (f.id === 'doom') {
+              if (def.id === 'void' && needRetreat && Math.random() < diff.sigChance * 2.0) trigger = true;
+              else if (def.id === 'infshield' && needRetreat && Math.random() < diff.sigChance * 2.2) trigger = true;
+              else if (def.id === 'clone' && Math.random() < diff.sigChance * 1.1) trigger = true;
+              else if (def.id === 'fireballs' && dist < 38 && Math.random() < diff.sigChance * 1.7) trigger = true;
+              else if (def.id === 'swap' && dist > 18 && Math.random() < diff.sigChance * 0.9) trigger = true;
+            }
+
+            if (trigger) {
+              this._triggerSignaturePower(f, def, _v4);
+              break; // cast at most one superpower per tick
+            }
+          }
+        }
+      }
     }
   }
 

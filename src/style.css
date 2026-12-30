@@ -301,6 +301,61 @@ html, body {
   color: #fff;
 }
 
+.diff-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.diff-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #94a3b8;
+  padding: 0 5px;
+}
+
+.diff-btn {
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 4px 8px;
+  border-radius: 99px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.diff-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.diff-btn.active[data-diff="easy"] {
+  background: rgba(39, 245, 132, 0.28);
+  color: #86efac;
+  box-shadow: 0 0 8px rgba(39, 245, 132, 0.3);
+}
+
+.diff-btn.active[data-diff="medium"] {
+  background: rgba(250, 204, 21, 0.28);
+  color: #fde047;
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.3);
+}
+
+.diff-btn.active[data-diff="hard"] {
+  background: rgba(244, 63, 94, 0.32);
+  color: #fda4af;
+  box-shadow: 0 0 8px rgba(244, 63, 94, 0.35);
+}
+
 .lib-open-btn {
   border: 1px solid rgba(199, 125, 255, 0.55);
   background: rgba(199, 125, 255, 0.16);
