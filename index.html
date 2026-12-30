@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#07090f" />
+  <title>DOOM vs EMPRESS REIGN — Battle Royale</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div id="game-root">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Screen Vignettes & Flash Layers -->
+    <div id="damage-vignette"></div>
+    <div id="storm-vignette"></div>
+    <div id="dimension-vignette"></div>
+    <div id="hit-flash"></div>
+
+    <!-- Floating Damage Numbers -->
+    <div id="damage-numbers"></div>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay">
+      <div class="loader-card">
+        <div class="loader-crest">
+          <span class="crest-doom">DOOM</span>
+          <span class="crest-vs">VS</span>
+          <span class="crest-empress">EMPRESS REIGN</span>
+        </div>
+        <div class="loader-bar-track">
+          <div id="loader-bar-fill"></div>
+        </div>
+        <p id="loader-status">Summoning combatants...</p>
+      </div>
+    </div>
+
+    <!-- Title / Character Select Screen -->
+    <div id="title-screen" class="hidden">
+      <div class="title-top">
+        <div class="eyebrow">LATVERIAN CITADEL • BATTLE ROYALE</div>
+        <h1 class="main-title">
+          <span class="title-doom">DOOM</span>
+          <span class="title-divider">⚔</span>
+          <span class="title-empress">EMPRESS REIGN</span>
+        </h1>
+      </div>
+
+      <div class="title-center-spacer"></div>
+
+      <div class="title-bottom">
+        <div class="mode-toggle" role="group" aria-label="Game mode">
+          <button class="mode-btn active" data-mode="royale">
+            <span class="mode-title">BATTLE ROYALE</span>
+            <span class="mode-sub">Doom • Empress Reign • 6 Hybrids</span>
+          </button>
+          <button class="mode-btn" data-mode="duel">
+            <span class="mode-title">1v1 DUEL</span>
+            <span class="mode-sub">Doom vs Empress Reign • Sudden Death</span>
+          </button>
+          <button class="mode-btn" data-mode="practice">
+            <span class="mode-title">PRACTICE</span>
+            <span class="mode-sub">Solo Character • No Storm</span>
+          </button>
+        </div>
+
+        <div class="char-select">
+          <button class="char-card selected" data-char="doom">
+            <div class="char-badge doom-badge">IRON &amp; SORCERY</div>
+            <div class="char-name">DOCTOR DOOM</div>
+            <div class="char-desc">Emerald Plasma • Gauntlet Blast • Jet-Cloak • Cataclysm</div>
+          </button>
+          <button class="char-card" data-char="empress">
+            <div class="char-badge empress-badge">ASTRAL SOVEREIGN</div>
+            <div class="char-name">EMPRESS REIGN</div>
+            <div class="char-desc">Astral Shards • Sovereign Nova • Phase Blink • Dominion</div>
+          </button>
+        </div>
+
+        <div class="wfc-bar">
+          <span id="wfc-seed-label">WFC MAP #-----</span>
+          <button id="wfc-regen-btn" class="wfc-btn" type="button">↻ REGENERATE CITADEL</button>
+        </div>
+
+        <button id="play-btn" class="play-btn">ENTER THE ARENA</button>
+        <div class="controls-hint">
+          <span><b>WASD</b> Move</span>
+          <span><b>Mouse</b> Aim (click arena)</span>
+          <span><b>LMB</b> Tap/Hold Charge</span>
+          <span><b>RMB / E</b> Heavy (Hold Charge)</span>
+          <span><b>V</b> Multifire</span>
+          <span><b>Z</b> Auto-Fire</span>
+          <span><b>1–5</b> Signature Powers</span>
+          <span><b>F</b> Shield</span>
+          <span><b>Shift</b> Dash</span>
+          <span><b>Q</b> Ultimate</span>
+          <span><b>Space</b> Jump</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- In-Game HUD -->
+    <div id="hud" class="hidden">
+      <!-- Practice Mode Sandbox Controls (Top-Left) -->
+      <div id="practice-panel" class="practice-panel hidden">
+        <div class="practice-header">
+          <span class="practice-badge">SOLO PRACTICE</span>
+          <button id="prac-exit-btn" class="prac-exit-btn" type="button">EXIT [M]</button>
+        </div>
+        <div class="practice-actions">
+          <button id="prac-reset-btn" class="prac-btn" type="button"><b>R</b> Reset CDs &amp; Buff</button>
+          <button id="prac-fastcd-btn" class="prac-btn active" type="button"><b>C</b> Fast CDs: ON</button>
+          <button id="prac-swap-btn" class="prac-btn" type="button"><b>T</b> Swap Character</button>
+          <button id="prac-wfc-btn" class="prac-btn" type="button"><b>G</b> New WFC Map</button>
+        </div>
+      </div>
+
+      <!-- Top Bar -->
+      <div class="hud-top-center">
+        <div class="stat-pill">
+          <span class="stat-label">ALIVE</span>
+          <span id="hud-alive" class="stat-value">8</span>
+        </div>
+        <div class="storm-pill" id="storm-pill">
+          <span id="storm-phase-label">ZONE 1</span>
+          <span id="storm-timer">00:35</span>
+          <span id="storm-status" class="storm-safe">SAFE</span>
+        </div>
+        <div class="stat-pill">
+          <span id="hud-kills-label" class="stat-label">ELIMS</span>
+          <span id="hud-kills" class="stat-value">0</span>
+        </div>
+      </div>
+
+      <!-- Mini-map -->
+      <div class="minimap-wrap">
+        <canvas id="minimap" width="164" height="164"></canvas>
+        <div class="minimap-label">CITADEL RADAR</div>
+      </div>
+
+      <!-- Kill Feed -->
+      <div id="kill-feed"></div>
+
+      <!-- Center Crosshair -->
+      <div id="crosshair">
+        <svg id="charge-ring" viewBox="0 0 64 64" width="64" height="64">
+          <circle class="charge-ring-bg" cx="32" cy="32" r="24" />
+          <circle id="charge-ring-fill" class="charge-ring-fill" cx="32" cy="32" r="24" />
+        </svg>
+        <div class="ch-dot"></div>
+        <div class="ch-line ch-top"></div>
+        <div class="ch-line ch-bottom"></div>
+        <div class="ch-line ch-left"></div>
+        <div class="ch-line ch-right"></div>
+        <div id="hit-marker"></div>
+        <div id="charge-label" class="hidden">MAX</div>
+        <div id="auto-lock-tag" class="hidden">LOCKED</div>
+      </div>
+
+      <!-- Pointer lock notice -->
+      <div id="lock-hint" class="hidden">Click arena to lock mouse aim • Drag or ←/→ keys also work</div>
+
+      <!-- Center Banner Announcements -->
+      <div id="center-banner" class="hidden"></div>
+
+      <!-- Bottom Right: Auto-Fire Toggle -->
+      <button id="auto-fire-btn" class="auto-fire-btn" type="button">
+        <span class="af-dot"></span>
+        <span id="auto-fire-label">AUTO-FIRE: OFF</span>
+        <b class="af-key">Z</b>
+      </button>
+
+      <!-- Bottom Left: Health / Shield -->
+      <div class="hud-bottom-left">
+        <div class="fighter-identity">
+          <div id="hud-emblem" class="hud-emblem doom">D</div>
+          <div>
+            <div id="hud-char-name" class="hud-char-name">DOCTOR DOOM</div>
+            <div id="hud-power-buff" class="hud-buff hidden">⚡ OVERCHARGED</div>
+          </div>
+        </div>
+        <div class="bar-group">
+          <div class="bar-track shield-track">
+            <div id="shield-bar" class="bar-fill shield-fill"></div>
+            <span id="shield-text" class="bar-text">100</span>
+          </div>
+          <div class="bar-track hp-track">
+            <div id="hp-bar" class="bar-fill hp-fill"></div>
+            <span id="hp-text" class="bar-text">150 / 150</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Touch Look Zone (Open area behind mobile controls) -->
+      <div id="mobile-look-zone" class="mobile-only"></div>
+
+      <!-- Mobile Virtual Thumbstick (Left) -->
+      <div id="mobile-joy-zone" class="mobile-only">
+        <div id="mobile-joy-base">
+          <div id="mobile-joy-knob"></div>
+        </div>
+      </div>
+
+      <!-- Mobile Right Action Cluster -->
+      <div id="mobile-actions" class="mobile-only">
+        <button id="mob-down-btn" class="mob-btn mob-sm mob-down hidden" type="button">DOWN</button>
+        <button id="mob-jump-btn" class="mob-btn mob-sm mob-jump" type="button">JUMP</button>
+        <button id="mob-dash-btn" class="mob-btn mob-sm mob-dash" type="button">DASH</button>
+        <button id="mob-shield-btn" class="mob-btn mob-sm mob-shield" type="button">SHLD</button>
+        <button id="mob-volley-btn" class="mob-btn mob-md mob-volley" type="button">MULTI</button>
+        <button id="mob-blast-btn" class="mob-btn mob-md mob-blast" type="button">BLAST</button>
+        <button id="mob-ult-btn" class="mob-btn mob-md mob-ult" type="button">ULT</button>
+        <button id="mob-fire-btn" class="mob-btn mob-lg mob-fire" type="button">FIRE</button>
+      </div>
+
+      <!-- Bottom Center: Signature Powers (1-5) -->
+      <div id="sig-powers" class="sig-powers"></div>
+
+      <!-- Bottom Center: Abilities -->
+      <div class="hud-abilities">
+        <div class="ability-slot" data-ab="primary">
+          <div class="ab-key">LMB</div>
+          <div id="ab-primary-name" class="ab-name">PLASMA</div>
+          <div id="ab-primary-cd" class="ab-cd"></div>
+        </div>
+        <div class="ability-slot" data-ab="heavy">
+          <div class="ab-key">RMB/E</div>
+          <div id="ab-heavy-name" class="ab-name">BLAST</div>
+          <div id="ab-heavy-cd" class="ab-cd"></div>
+          <span id="ab-heavy-time" class="ab-time"></span>
+        </div>
+        <div class="ability-slot" data-ab="multi">
+          <div class="ab-key">V</div>
+          <div id="ab-multi-name" class="ab-name">VOLLEY</div>
+          <div id="ab-multi-cd" class="ab-cd"></div>
+          <span id="ab-multi-time" class="ab-time"></span>
+        </div>
+        <div class="ability-slot" data-ab="shield">
+          <div class="ab-key">F</div>
+          <div id="ab-shield-name" class="ab-name">AEGIS</div>
+          <div id="ab-shield-cd" class="ab-cd"></div>
+          <span id="ab-shield-time" class="ab-time"></span>
+        </div>
+        <div class="ability-slot" data-ab="dash">
+          <div class="ab-key">SHIFT</div>
+          <div id="ab-dash-name" class="ab-name">DASH</div>
+          <div id="ab-dash-cd" class="ab-cd"></div>
+          <span id="ab-dash-time" class="ab-time"></span>
+        </div>
+        <div class="ability-slot ult-slot" data-ab="ult">
+          <div class="ab-key">Q</div>
+          <div id="ab-ult-name" class="ab-name">ULT</div>
+          <div id="ab-ult-cd" class="ab-cd"></div>
+          <span id="ab-ult-time" class="ab-time"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pause / Return Hint -->
+    <div id="end-screen" class="hidden">
+      <div class="end-card">
+        <div id="end-placement" class="end-placement">#1</div>
+        <h2 id="end-title" class="end-title">VICTORY ROYALE</h2>
+        <p id="end-subtitle" class="end-subtitle">You conquered the Citadel.</p>
+        <div class="end-stats">
+          <div class="end-stat"><span class="es-val" id="stat-kills">0</span><span class="es-lbl">ELIMINATIONS</span></div>
+          <div class="end-stat"><span class="es-val" id="stat-damage">0</span><span class="es-lbl">DAMAGE</span></div>
+          <div class="end-stat"><span class="es-val" id="stat-time">0:00</span><span class="es-lbl">SURVIVED</span></div>
+        </div>
+        <div class="end-actions">
+          <button id="retry-btn" class="play-btn">PLAY AGAIN</button>
+          <button id="menu-btn" class="secondary-btn">CHARACTER SELECT</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

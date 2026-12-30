@@ -1,0 +1,345 @@
+import * as THREE from 'three';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { buildCharacterMaterialByName } from './pbr.js';
+
+export const CHARACTER_CONFIG = {
+  doom: {
+    id: 'doom',
+    name: 'DOCTOR DOOM',
+    shortName: 'DOOM',
+    modelUrl: '/models/doctor_doom.fbx',
+    accent: 0x27f584,
+    accentHex: '#27f584',
+    secondary: 0x94a3b8,
+    emblem: 'D',
+    maxHp: 160,
+    maxShield: 100,
+    moveSpeed: 13.0,
+    dashSpeed: 36,
+    dashCooldown: 4.5,
+    primaryName: 'PLASMA',
+    heavyName: 'BLAST',
+    multiName: 'VOLLEY',
+    shieldName: 'FORCE',
+    dashName: 'THRUST',
+    ultName: 'DOOMSDAY',
+    primaryCd: 0.24,
+    heavyCd: 4.0,
+    multiCd: 5.5,
+    shieldCd: 9.0,
+    ultCd: 18.0
+  },
+  empress: {
+    id: 'empress',
+    name: 'EMPRESS REIGN',
+    shortName: 'EMPRESS REIGN',
+    modelUrl: '/models/sorceress.fbx',
+    accent: 0xc77dff,
+    accentHex: '#c77dff',
+    secondary: 0xffd166,
+    emblem: 'E',
+    maxHp: 145,
+    maxShield: 115,
+    moveSpeed: 14.0,
+    dashSpeed: 40,
+    dashCooldown: 4.0,
+    primaryName: 'SHARDS',
+    heavyName: 'NOVA',
+    multiName: 'BARRAGE',
+    shieldName: 'AEGIS',
+    dashName: 'BLINK',
+    ultName: 'DOMINION',
+    primaryCd: 0.22,
+    heavyCd: 3.8,
+    multiCd: 5.0,
+    shieldCd: 8.5,
+    ultCd: 17.5
+  }
+};
+
+const TARGET_HEIGHT = 2.45;
+const TINY_SUBMESH_RE = /(chainlink|stud|eye|pupil|iris|lash|eyebrow|teeth|tongue|mouth|flame|wisp|smoke|vein|corner|clasp_ray|rivet|finger|thumb|cone\.\d+)/i;
+const VFX_SUBMESH_RE = /(flame|wisp|smoke|vein|spell_)/i;
+const FOOT_SUBMESH_RE = /(boot|shoe|heel|toe|sole|foot|ankle)/i;
+const _tmpVert = new THREE.Vector3();
+
+export class CharacterLibrary {
+  constructor() {
+    this.loader = new FBXLoader();
+    this.templates = {};
+    this.textureCache = {};
+    this._auraRingGeo = new THREE.RingGeometry(0.75, 0.98, 28);
+    this._shieldDomeGeo = new THREE.SphereGeometry(1.75, 20, 14);
+  }
+
+  async loadAll(onProgress) {
+    const entries = Object.values(CHARACTER_CONFIG);
+    for (let i = 0; i < entries.length; i++) {
+      const cfg = entries[i];
+      if (onProgress) onProgress(`Loading ${cfg.name}...`, (i / entries.length) * 0.85 + 0.08);
+      try {
+        const fbx = await this.loadFBX(cfg.modelUrl);
+        this.templates[cfg.id] = this._normalizeModel(fbx, cfg);
+      } catch (err) {
+        console.warn(`Could not load FBX for ${cfg.id}, using fallback figure:`, err);
+        this.templates[cfg.id] = this._createFallback(cfg);
+      }
+    }
+    if (onProgress) onProgress('Arena ready!', 1);
+  }
+
+  loadFBX(url) {
+    return new Promise((resolve, reject) => {
+      this.loader.load(url, resolve, undefined, reject);
+    });
+  }
+
+  _measureBodyBounds(root, onlyFeet = false) {
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    let found = false;
+
+    root.traverse(obj => {
+      if (!obj.isMesh || !obj.geometry) return;
+      const name = obj.name || '';
+      if (VFX_SUBMESH_RE.test(name)) return;
+      if (onlyFeet && !FOOT_SUBMESH_RE.test(name)) return;
+
+      const posAttr = obj.geometry.attributes?.position;
+      if (!posAttr || posAttr.count === 0) return;
+
+      // Sample vertices using true skinning transform when SkinnedMesh
+      const stride = Math.max(1, Math.floor(posAttr.count / 240));
+      for (let i = 0; i < posAttr.count; i += stride) {
+        if (obj.isSkinnedMesh && typeof obj.getVertexPosition === 'function') {
+          obj.getVertexPosition(i, _tmpVert);
+        } else {
+          _tmpVert.fromBufferAttribute(posAttr, i);
+        }
+        _tmpVert.applyMatrix4(obj.matrixWorld);
+        box.expandByPoint(_tmpVert);
+        found = true;
+      }
+    });
+
+    return found ? box : null;
+  }
+
+  _normalizeModel(fbx, cfg) {
+    // Measure raw body bounds (ignoring hand flames/spell smoke VFX)
+    const rawBox = this._measureBodyBounds(fbx, false) || new THREE.Box3().setFromObject(fbx);
+    const size = new THREE.Vector3();
+    rawBox.getSize(size);
+
+    const scale = size.y > 0.001 ? TARGET_HEIGHT / size.y : 1;
+    fbx.scale.setScalar(scale);
+
+    // Compute center & true boot-sole minimum Y (preferring boot/shoe/foot meshes)
+    const scaledBox = this._measureBodyBounds(fbx, false) || new THREE.Box3().setFromObject(fbx);
+    const footBox = this._measureBodyBounds(fbx, true);
+    const scaledCenter = new THREE.Vector3();
+    scaledBox.getCenter(scaledCenter);
+    const minY = footBox ? footBox.min.y : scaledBox.min.y;
+    fbx.position.set(-scaledCenter.x, -minY + 0.03, -scaledCenter.z);
+
+    // Deduplicate template materials by material key so sub-meshes share materials
+    const tplMats = new Map();
+    fbx.traverse(obj => {
+      if (obj.isMesh) {
+        const isTiny = TINY_SUBMESH_RE.test(obj.name || '');
+        obj.castShadow = !isTiny;
+        obj.receiveShadow = !isTiny;
+
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        const enhanced = mats.map(m => {
+          const key = (m?.name || obj.name || 'default').toLowerCase();
+          if (!tplMats.has(key)) {
+            const mat = buildCharacterMaterialByName(key, cfg.id, this.textureCache, false);
+            mat.userData.matKey = key;
+            mat.userData.baseEmissiveIntensity = mat.emissiveIntensity ?? 0;
+            mat.userData.baseEmissiveHex = mat.emissive ? mat.emissive.getHex() : cfg.accent;
+            tplMats.set(key, mat);
+          }
+          return tplMats.get(key);
+        });
+        obj.material = Array.isArray(obj.material) ? enhanced : enhanced[0];
+      }
+    });
+
+    // Rotate 180° around Y so FBX models (+Z forward) align with Three.js (-Z forward / back to camera)
+    const facingGroup = new THREE.Group();
+    facingGroup.rotation.y = Math.PI;
+    facingGroup.add(fbx);
+
+    const wrapper = new THREE.Group();
+    wrapper.add(facingGroup);
+
+    // Pre-sample embedded animation frames once to find lowest animated boot Y
+    // so knees/boots never sink below ground when the AnimationMixer plays!
+    let baseY = 0;
+    const animations = fbx.animations || [];
+    if (animations.length > 0 && animations[0].duration > 0.05) {
+      const clip = animations[0];
+      const probe = SkeletonUtils.clone(wrapper);
+      const probeMixer = new THREE.AnimationMixer(probe);
+      const probeAction = probeMixer.clipAction(clip);
+      probeAction.play();
+
+      let lowestY = Infinity;
+      const samples = 5;
+      for (let s = 0; s < samples; s++) {
+        probeMixer.setTime((s / samples) * clip.duration);
+        probe.updateMatrixWorld(true);
+        const animFoot = this._measureBodyBounds(probe, true) || this._measureBodyBounds(probe, false);
+        if (animFoot && animFoot.min.y < lowestY) lowestY = animFoot.min.y;
+      }
+      probeMixer.stopAllAction();
+      if (isFinite(lowestY) && lowestY < 0.03) {
+        baseY = 0.03 - lowestY;
+      }
+    }
+
+    return {
+      root: wrapper,
+      animations,
+      baseY,
+      isFBX: true
+    };
+  }
+
+  _createFallback(cfg) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({
+      color: cfg.id === 'doom' ? 0x195c38 : 0x672d9c,
+      emissive: cfg.accent,
+      emissiveIntensity: 0.16,
+      roughness: 0.35,
+      metalness: 0.6
+    });
+    mat.userData.matKey = 'fallback';
+    mat.userData.baseEmissiveIntensity = 0.16;
+    mat.userData.baseEmissiveHex = cfg.accent;
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 1.0, 8, 12), mat);
+    body.position.y = 1.1;
+    body.castShadow = true;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 12), mat);
+    head.position.y = 2.05;
+    head.castShadow = true;
+    g.add(body, head);
+    return { root: g, animations: [], isFBX: false };
+  }
+
+  spawnInstance(charId, { isClone = false, tint = null } = {}) {
+    const cfg = CHARACTER_CONFIG[charId];
+    const tpl = this.templates[charId];
+    const root = new THREE.Group();
+
+    const modelClone = tpl.isFBX
+      ? SkeletonUtils.clone(tpl.root)
+      : tpl.root.clone(true);
+
+    // Deduplicated per-fighter materials (AI clones use lighter MeshStandardMaterial tier)
+    const instMatMap = new Map();
+    const tintColor = tint !== null ? new THREE.Color(tint) : null;
+
+    const getInstanceMat = (srcMat) => {
+      if (!srcMat) return srcMat;
+      if (instMatMap.has(srcMat)) return instMatMap.get(srcMat);
+
+      let mat;
+      if (isClone && srcMat.userData?.matKey && srcMat.userData.matKey !== 'fallback') {
+        mat = buildCharacterMaterialByName(srcMat.userData.matKey, charId, this.textureCache, true);
+        mat.userData.baseEmissiveIntensity = mat.emissiveIntensity ?? 0;
+        mat.userData.baseEmissiveHex = mat.emissive ? mat.emissive.getHex() : cfg.accent;
+      } else {
+        mat = srcMat.clone();
+        mat.userData = { ...srcMat.userData };
+      }
+
+      if (isClone && tintColor) {
+        if (mat.color) mat.color.lerp(tintColor, 0.35);
+        if (mat.emissive && (mat.userData.baseEmissiveIntensity ?? 0) < 0.5) {
+          mat.emissive.setHex(tint);
+          mat.emissiveIntensity = 0.16;
+          mat.userData.baseEmissiveHex = tint;
+          mat.userData.baseEmissiveIntensity = 0.16;
+        }
+      }
+      instMatMap.set(srcMat, mat);
+      return mat;
+    };
+
+    modelClone.traverse(obj => {
+      if (obj.isMesh && obj.material) {
+        if (Array.isArray(obj.material)) {
+          obj.material = obj.material.map(getInstanceMat);
+        } else {
+          obj.material = getInstanceMat(obj.material);
+        }
+      }
+    });
+
+    const baseY = tpl.baseY || 0;
+    modelClone.position.y = baseY;
+    const materials = Array.from(instMatMap.values());
+    root.add(modelClone);
+
+    const ringColor = tint !== null ? tint : cfg.accent;
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: ringColor,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: isClone ? 0.45 : 0.78
+    });
+    const ring = new THREE.Mesh(this._auraRingGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.06;
+    root.add(ring);
+
+    const shieldMat = new THREE.MeshBasicMaterial({
+      color: cfg.id === 'doom' ? 0x27f584 : 0xffd166,
+      transparent: true,
+      opacity: 0.28,
+      wireframe: true
+    });
+    const shieldDome = new THREE.Mesh(this._shieldDomeGeo, shieldMat);
+    shieldDome.position.y = 1.25;
+    shieldDome.visible = false;
+    root.add(shieldDome);
+
+    let mixer = null;
+    let action = null;
+    if (tpl.animations && tpl.animations.length > 0) {
+      mixer = new THREE.AnimationMixer(modelClone);
+      const clip = tpl.animations[0];
+      if (clip && clip.duration > 0.05) {
+        action = mixer.clipAction(clip);
+        action.play();
+      }
+    }
+
+    return {
+      root,
+      model: modelClone,
+      baseY,
+      materials,
+      extraMaterials: [ringMat, shieldMat],
+      ring,
+      shieldDome,
+      mixer,
+      action
+    };
+  }
+
+  disposeInstance(inst) {
+    if (!inst) return;
+    if (inst.mixer) inst.mixer.stopAllAction();
+    if (inst.materials) {
+      for (let i = 0; i < inst.materials.length; i++) inst.materials[i].dispose();
+    }
+    if (inst.extraMaterials) {
+      for (let i = 0; i < inst.extraMaterials.length; i++) inst.extraMaterials[i].dispose();
+    }
+  }
+}
