@@ -87,6 +87,9 @@ export function bakeCharacterPortraits(renderer, charLib, sharedEnv = null) {
     if (inst.mixer) {
       inst.mixer.update(0.05);
     }
+    if (inst.animate) {
+      inst.animate(1.25, 0);
+    }
 
     // Auto-frame height cleanly so tall wings/crowns and compact creatures both fill the card
     inst.root.updateMatrixWorld(true);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { spawnCyberSerpent } from './serpent.js';
 
 export const HYBRID_CREATURES = [
   {
@@ -116,6 +117,9 @@ const _shieldGeo = new THREE.SphereGeometry(1.8, 18, 12);
  * plus an optional `animate(dt, elapsed)` callback for wings/limbs/tails.
  */
 export function spawnHybridCreature(cfg) {
+  if (cfg.id === 'void_serpent') {
+    return spawnCyberSerpent(cfg, _auraGeo, _shieldGeo);
+  }
   const root = new THREE.Group();
   const model = new THREE.Group();
   root.add(model);
