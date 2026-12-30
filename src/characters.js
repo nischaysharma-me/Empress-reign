@@ -10,8 +10,8 @@ export const CHARACTER_CONFIG = {
     id: 'doom',
     name: 'DOCTOR DOOM',
     shortName: 'DOOM',
-    glbUrl: '/models/doctor_doom.glb',
-    modelUrl: '/models/doctor_doom.fbx',
+    modelUrl: '/models/doctor_doom.glb',
+    fallbackUrl: '/models/doctor_doom.fbx',
     accent: 0x27f584,
     accentHex: '#27f584',
     secondary: 0x94a3b8,
@@ -37,8 +37,8 @@ export const CHARACTER_CONFIG = {
     id: 'empress',
     name: 'EMPRESS REIGN',
     shortName: 'EMPRESS REIGN',
-    glbUrl: '/models/sorceress.glb',
-    modelUrl: '/models/sorceress.fbx',
+    modelUrl: '/models/sorceress.glb',
+    fallbackUrl: '/models/sorceress.fbx',
     accent: 0xc77dff,
     accentHex: '#c77dff',
     secondary: 0xffd166,
@@ -84,12 +84,14 @@ export class CharacterLibrary {
       const cfg = entries[i];
       if (onProgress) onProgress(`Loading ${cfg.name}...`, (i / entries.length) * 0.85 + 0.08);
       try {
-        // Prefer Blender-optimized GLB (65-81% fewer tris, 3-6x fewer draw calls, 66-75% smaller!)
-        const loaded = cfg.glbUrl ? await this.loadGLB(cfg.glbUrl) : await this.loadFBX(cfg.modelUrl);
-        this.templates[cfg.id] = this._normalizeModel(loaded, cfg);
+        const gltf = await this.loadGLTF(cfg.modelUrl);
+        const scene = gltf.scene;
+        scene.animations = gltf.animations || [];
+        this.templates[cfg.id] = this._normalizeModel(scene, cfg);
       } catch (glbErr) {
+        console.warn(`GLB failed for ${cfg.id}, falling back to FBX:`, glbErr);
         try {
-          const fbx = await this.loadFBX(cfg.modelUrl);
+          const fbx = await this.loadFBX(cfg.fallbackUrl || cfg.modelUrl);
           this.templates[cfg.id] = this._normalizeModel(fbx, cfg);
         } catch (err) {
           console.warn(`Could not load model for ${cfg.id}, using fallback figure:`, err);
@@ -100,13 +102,9 @@ export class CharacterLibrary {
     if (onProgress) onProgress('Arena ready!', 1);
   }
 
-  loadGLB(url) {
+  loadGLTF(url) {
     return new Promise((resolve, reject) => {
-      this.gltfLoader.load(url, gltf => {
-        const root = gltf.scene;
-        root.animations = gltf.animations || [];
-        resolve(root);
-      }, undefined, reject);
+      this.gltfLoader.load(url, resolve, undefined, reject);
     });
   }
 
@@ -200,8 +198,9 @@ export class CharacterLibrary {
     // so knees/boots never sink below ground when the AnimationMixer plays!
     let baseY = 0;
     const animations = fbx.animations || [];
-    if (animations.length > 0 && animations[0].duration > 0.05) {
-      const clip = animations[0];
+    if (animations.length > 0) {
+      const clip = animations.find(a => /Idle$/i.test(a.name)) || animations.find(a => /Walk$/i.test(a.name)) || animations[0];
+      if (clip && clip.duration > 0.05) {
       const probe = SkeletonUtils.clone(wrapper);
       const probeMixer = new THREE.AnimationMixer(probe);
       const probeAction = probeMixer.clipAction(clip);
@@ -218,6 +217,7 @@ export class CharacterLibrary {
       probeMixer.stopAllAction();
       if (isFinite(lowestY) && lowestY < 0.03) {
         baseY = 0.03 - lowestY;
+      }
       }
     }
 
@@ -329,16 +329,23 @@ export class CharacterLibrary {
     shieldDome.renderOrder = 4;
     root.add(shieldDome);
 
-    // Prefer Idle / Hover loop clip when multiple animations exist in GLB
     let mixer = null;
     let action = null;
+    const actions = {};
     if (tpl.animations && tpl.animations.length > 0) {
       mixer = new THREE.AnimationMixer(modelClone);
-      const preferred = tpl.animations.find(c => /idle|hover/i.test(c.name)) || tpl.animations[0];
-      if (preferred && preferred.duration > 0.05) {
-        action = mixer.clipAction(preferred);
-        action.play();
+      for (let i = 0; i < tpl.animations.length; i++) {
+        const clip = tpl.animations[i];
+        if (!clip || clip.duration <= 0.05) continue;
+        // Strip legacy prefixes like "Doom_Armature|Doom_Idle" -> "Idle"
+        const cleanName = clip.name.split('|').pop().replace(/^(Doom|Sorceress)_/, '');
+        const act = mixer.clipAction(clip);
+        actions[cleanName] = act;
+        actions[clip.name] = act;
       }
+      // Start smoothly on Idle clip
+      action = actions.Idle || actions[tpl.animations[0].name] || null;
+      if (action) action.play();
     }
 
     return {
@@ -350,8 +357,48 @@ export class CharacterLibrary {
       ring,
       shieldDome,
       mixer,
-      action
+      action,
+      actions,
+      currentAnim: action ? 'Idle' : '',
+      actionLockTimer: 0
     };
+  }
+
+  /**
+   * Smoothly cross-fades between locomotion (Idle/Walk/Run/Jump/Fly_Hover)
+   * and one-shot combat animations (Attack_Primary/Attack_Heavy/Attack_Ult).
+   */
+  playAnim(inst, name, { loop = true, fade = 0.18, speed = 1.0, force = false } = {}) {
+    if (!inst || !inst.mixer || !inst.actions) return false;
+    const next = inst.actions[name];
+    if (!next) return false;
+    if (!force && inst.currentAnim === name && loop) {
+      next.timeScale = speed;
+      return true;
+    }
+
+    const prev = inst.action;
+    next.enabled = true;
+    next.timeScale = speed;
+    next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+    next.clampWhenFinished = !loop;
+
+    if (prev && prev !== next) {
+      next.reset();
+      next.crossFadeFrom(prev, fade, false);
+      next.play();
+    } else {
+      next.reset();
+      next.fadeIn(fade);
+      next.play();
+    }
+
+    inst.action = next;
+    inst.currentAnim = name;
+    if (!loop) {
+      inst.actionLockTimer = Math.max(0.18, (next.getClip().duration / Math.max(0.25, speed)) * 0.88);
+    }
+    return true;
   }
 
   disposeInstance(inst) {

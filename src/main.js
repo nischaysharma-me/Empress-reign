@@ -15,7 +15,6 @@ import { bakeCharacterPortraits } from './previews.js';
 import { EffekseerManager } from './effekseer.js';
 import { YukaAIManager } from './ai.js';
 import { QUALITY, ACTIVE_QUALITY_MODE, setSavedQualityMode } from './quality.js';
-import { CharacterRigDynamics } from './rig_dynamics.js';
 
 const ROSTER_NAMES = {
   doom: ['DOOMBOT ALPHA', 'DOOMBOT IRON', 'LATVERIAN GUARD'],
@@ -67,7 +66,7 @@ class BattleRoyaleGame {
     this.renderer.shadowMap.enabled = QUALITY.shadowEnabled;
     this.renderer.shadowMap.type = QUALITY.shadowSoft ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.toneMappingExposure = 1.12;
 
     this._paused = false;
     this._frameCounter = 0;
@@ -78,8 +77,8 @@ class BattleRoyaleGame {
 
     this.scene = new THREE.Scene();
     this.scene.environment = buildCitadelEnvironment(this.renderer);
-    this.scene.environmentIntensity = 1.12;
-    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.65, 300);
+    this.scene.environmentIntensity = 1.25;
+    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, 420);
 
     this.ui = new UIController();
     this.arena = new Arena(this.scene);
@@ -1057,6 +1056,7 @@ class BattleRoyaleGame {
     if (actor.id === 'empress') {
       if (def.id === 'dimension') {
         this.effekseer.play('empress_dim', actor.x, actor.y + 1.2, actor.z, 1.4);
+        this.chars.playAnim(actor.inst, 'Attack_Ult', { loop: false, fade: 0.1, speed: 1.15, force: true });
         actor.dimensionTimer = 6.0;
         this.powers.activateDimension(actor, 6.0);
         actor.powerTimer = Math.max(actor.powerTimer, 6.0);
@@ -1076,6 +1076,7 @@ class BattleRoyaleGame {
         this.ui.showBanner(isPlayer ? 'ROYAL FLIGHT — SPACE/CTRL' : `${actor.name} TAKES FLIGHT!`, 1300);
       } else if (def.id === 'golems') {
         this.effekseer.play('empress_golem', actor.x, actor.y + 0.5, actor.z, 1.2);
+        this.chars.playAnim(actor.inst, 'Attack_Heavy', { loop: false, fade: 0.1, speed: 1.05, force: true });
         const activeGolems = this.powers.golems.filter(g => g.owner === actor).length;
         const canSpawn = Math.max(0, QUALITY.maxGolems - activeGolems);
         if (canSpawn > 0) {
@@ -1108,6 +1109,7 @@ class BattleRoyaleGame {
       if (def.id === 'void') {
         const voidRadius = 9.5;
         this.effekseer.play('doom_void', actor.x, actor.y + 0.4, actor.z, 1.65);
+        this.chars.playAnim(actor.inst, 'Attack_Ult', { loop: false, fade: 0.1, speed: 1.2, force: true });
         this.powers.spawnVoid(actor, actor.x, actor.z, voidRadius, 6.5);
         this.fx.shockwave({ x: actor.x, y: 0.3, z: actor.z }, 0x27f584, voidRadius + 2.2, 0.58);
         this.fx.shockwave({ x: actor.x, y: 0.38, z: actor.z }, 0xa855f7, voidRadius * 0.85, 0.45);
@@ -1546,9 +1548,6 @@ class BattleRoyaleGame {
       landSquash: 0,
       skidCooldown: 0,
       baseScale: inst.model.scale.clone(),
-      rig: new CharacterRigDynamics(inst.model, inst.action ? inst.action.getClip() : null),
-      lookTarget: { x: 0, y: 0, z: 0 },
-      hasLookTarget: false,
       yaw: opts.yaw,
       alive: true,
       hp: Math.round(cfg.maxHp * hpScale),
@@ -1775,6 +1774,7 @@ class BattleRoyaleGame {
       life: 1.85
     });
     this.effekseer.play(isDoom ? 'doom_primary' : 'empress_primary', f.x, f.y + 1.5, f.z, 1.0);
+    this.chars.playAnim(f.inst, 'Attack_Primary', { loop: false, fade: 0.06, speed: 1.35, force: true });
 
     if (f.isPlayer) {
       isDoom ? sound.shootDoom() : sound.shootEmpress();
@@ -1802,6 +1802,7 @@ class BattleRoyaleGame {
 
     _v1.set(f.x, f.y + 1.5, f.z);
     this.effekseer.play(isDoom ? 'doom_heavy' : 'empress_heavy', f.x, f.y + 1.5, f.z, 1.0 + charge * 0.65);
+    this.chars.playAnim(f.inst, 'Attack_Heavy', { loop: false, fade: 0.08, speed: 1.15, force: true });
     this.fx.burst(_v1, isDoom ? 0x27f584 : 0xffd166, Math.round(10 + charge * 18), 7 + charge * 9, 0.35);
     if (f.isPlayer) {
       charge > 0.15 ? sound.releaseCharged(isDoom, Math.max(0.55, charge)) : sound.heavy(isDoom);
@@ -1822,6 +1823,7 @@ class BattleRoyaleGame {
     this.fx.shockwave(_v1, 0xffd166, radius * 0.72, 0.55);
     _v2.set(f.x, f.y + 1.4, f.z);
     this.effekseer.play(isDoom ? 'doom_ult' : 'empress_ult', f.x, f.y + 1.0, f.z, 1.6);
+    this.chars.playAnim(f.inst, 'Attack_Ult', { loop: false, fade: 0.08, speed: 1.05, force: true });
     this.fx.burst(_v2, isDoom ? 0x27f584 : 0xc77dff, 36, 20, 0.7);
 
     // Batched 12-fireball radial multifire ring on Ultimate!
@@ -2188,10 +2190,6 @@ class BattleRoyaleGame {
     }
 
     if (target) {
-      f.hasLookTarget = true;
-      f.lookTarget.x = target.x;
-      f.lookTarget.y = (target.y || 0) + 1.85;
-      f.lookTarget.z = target.z;
       _v2.set(target.x - f.x, 0, target.z - f.z);
       const dist = _v2.length();
       if (dist > 0.01) {
@@ -2493,36 +2491,37 @@ class BattleRoyaleGame {
         }
         f.hipSway += (hipSwayTarget - f.hipSway) * (1 - Math.exp(-12 * dt));
 
-        // Couple FBX skeletal animation playback speed with actual movement speed
-        if (f.inst.action) {
-          const targetTs = f.dashTimer > 0 ? 1.55 : (0.72 + speedNorm * 0.68);
-          f.inst.action.timeScale += (targetTs - f.inst.action.timeScale) * Math.min(1, dt * 8);
+        // Multi-clip Blender Animation State Machine (Idle / Walk / Run / Jump / Fly_Hover / Attack_*)
+        if (f.inst.actions && f.inst.mixer) {
+          if (f.inst.actionLockTimer > 0) {
+            f.inst.actionLockTimer = Math.max(0, f.inst.actionLockTimer - dt);
+          } else {
+            let targetClip = 'Idle';
+            let targetSpd = 1.0;
+            if (f.flyTimer > 0 && f.inst.actions.Fly_Hover) {
+              targetClip = 'Fly_Hover';
+              targetSpd = 1.05;
+            } else if (f.y > 0.42 && f.inst.actions.Jump) {
+              targetClip = 'Jump';
+              targetSpd = 1.0;
+            } else if (f.dashTimer > 0 || horizSpeed >= 8.2) {
+              targetClip = f.inst.actions.Run ? 'Run' : 'Walk';
+              targetSpd = f.dashTimer > 0 ? 1.45 : Math.max(0.85, Math.min(1.42, speedNorm * 1.15));
+            } else if (horizSpeed >= 1.15) {
+              targetClip = f.inst.actions.Walk ? 'Walk' : 'Idle';
+              targetSpd = Math.max(0.75, Math.min(1.35, horizSpeed / 6.2));
+            }
+            this.chars.playAnim(f.inst, targetClip, { loop: true, fade: 0.16, speed: targetSpd });
+          }
+          f.inst.mixer.update(dt);
+        } else if (f.inst.mixer) {
+          f.inst.mixer.update(dt);
         }
-        if (f.inst.mixer) f.inst.mixer.update(dt);
         if (f.inst.animate) f.inst.animate(this.elapsed, i * 1.15);
 
-        // Procedural Foot IK, Ground Alignment, Head Look-At & Spring Bones!
-        let lookTarget = f.hasLookTarget ? f.lookTarget : null;
-        if (f.isPlayer) {
-          this.camera.getWorldDirection(_v4);
-          lookTarget = _v1.set(f.x + _v4.x * 22, f.y + 2.0 + _v4.y * 14, f.z + _v4.z * 22);
-        }
-        const rigAlign = f.rig ? f.rig.update(dt, {
-          arena: this.arena,
-          x: f.x, y: f.y, z: f.z, yaw: f.yaw,
-          localFwd, localRight,
-          vy: f.vy, yawRate,
-          grounded,
-          isDashing: f.dashTimer > 0,
-          isFlying: f.flyTimer > 0,
-          lookTarget,
-          elapsed: this.elapsed,
-          seed: i * 1.37
-        }) : null;
-
         f.inst.model.position.y = (f.inst.baseY || 0) + strideBob;
-        f.inst.model.rotation.x = -f.tiltX + (rigAlign ? rigAlign.groundPitch : 0);
-        f.inst.model.rotation.z = f.tiltZ + (rigAlign ? rigAlign.groundRoll : 0);
+        f.inst.model.rotation.x = -f.tiltX;
+        f.inst.model.rotation.z = f.tiltZ;
         f.inst.model.rotation.y = f.hipSway;
 
         // Subtle landing / footplant squash-and-stretch preserving template scale
