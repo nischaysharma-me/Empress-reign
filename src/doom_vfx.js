@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { createForcefieldMaterial } from './forcefield.js';
+import { QUALITY } from './quality.js';
 
 /**
  * Custom GLSL GPU Particle Attack Composer for Doctor Doom.
@@ -390,55 +392,85 @@ const DOOM_RECIPES = {
   doom_void: {
     duration: 1.35,
     build(group, scale) {
-      const geo = createEmitterGeometry(180, (i) => {
-        if (i < 120) {
-          // Dark-matter inward spiraling motes
+      const pCount = QUALITY.id === 'low' ? 110 : 220;
+      const split1 = Math.floor(pCount * 0.42);
+      const split2 = Math.floor(pCount * 0.76);
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < split1) {
+          // Dark-matter inward spiraling singularity motes
           return {
-            vx: 3.2 + Math.random() * 2.8, vy: (Math.random() - 0.5) * 3.2, vz: 0,
-            phase: i / 120, size: 0.85 + Math.random() * 0.75,
-            spin: 1.9 + Math.random() * 1.2, mode: 2
+            vx: 3.4 + Math.random() * 3.0, vy: (Math.random() - 0.5) * 3.4, vz: 0,
+            phase: i / split1, size: 0.9 + Math.random() * 0.75,
+            spin: 2.2 + Math.random() * 1.3, mode: 2
           };
         }
-        // Pulsing event-horizon ring
+        if (i < split2) {
+          // Violent radial gravitational knockback blast wave (-60 power pulse)
+          const [vx, vy, vz] = randDir(7.5, 16.5);
+          return { vx, vy: Math.abs(vy) * 0.45, vz, size: 0.95 + Math.random() * 0.8, mode: 0 };
+        }
+        // Expanding event-horizon ground shockwave motes
         return {
-          vx: 3.9 + Math.random() * 0.6, vy: 0, vz: 0,
-          phase: (i - 120) / 60, size: 0.95, mode: 3
+          vx: 8.8 + Math.random() * 1.2, vy: 0, vz: 0,
+          phase: (i - split2) / Math.max(1, pCount - split2), size: 1.15, mode: 3
         };
       });
-      const mat = makeMaterial(0x7c3aed, 0x10b981, 1.35, scale, 1.85);
+      const mat = makeMaterial(0x27f584, 0x9333ea, 1.35, scale, 2.05);
       const pts = new THREE.Points(geo, mat);
       pts.frustumCulled = false;
       group.add(pts);
 
-      const coreGeo = new THREE.SphereGeometry(0.95 * scale, 16, 16);
-      const coreMat = new THREE.MeshBasicMaterial({
-        color: 0x090414, transparent: true, opacity: 0.88
+      const MatClass = QUALITY.enablePhysicalMat ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+      const coreGeo = new THREE.SphereGeometry(1.05 * scale, 20, 16);
+      const coreMat = new MatClass({
+        color: 0x05020c,
+        emissive: 0x27f584,
+        emissiveIntensity: 0.55,
+        metalness: 0.92,
+        roughness: 0.08,
+        ...(QUALITY.enablePhysicalMat ? { clearcoat: 1.0, iridescence: 1.0, iridescenceIOR: 1.6 } : {}),
+        transparent: true,
+        opacity: 0.92
       });
       const core = new THREE.Mesh(coreGeo, coreMat);
-      core.position.y = 1.1 * scale;
+      core.position.y = 1.15 * scale;
       group.add(core);
 
-      const rimGeo = new THREE.TorusGeometry(1.55 * scale, 0.09 * scale, 8, 36);
+      const rimGeo = new THREE.TorusGeometry(1.7 * scale, 0.095 * scale, 8, 36);
       const rimMat = new THREE.MeshBasicMaterial({
-        color: 0xa855f7, transparent: true, opacity: 0.92,
+        color: 0x27f584, transparent: true, opacity: 0.95,
         blending: THREE.AdditiveBlending, depthWrite: false
       });
       const rim = new THREE.Mesh(rimGeo, rimMat);
-      rim.position.y = 1.1 * scale;
+      rim.position.y = 1.15 * scale;
       rim.rotation.x = Math.PI / 2;
       group.add(rim);
 
+      const rim2Mat = new THREE.MeshBasicMaterial({
+        color: 0xa855f7, transparent: true, opacity: 0.9,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const rim2 = new THREE.Mesh(rimGeo, rim2Mat);
+      rim2.position.y = 1.15 * scale;
+      rim2.rotation.x = Math.PI / 3;
+      group.add(rim2);
+
       return {
-        mats: [mat, coreMat, rimMat],
+        mats: [mat, coreMat, rimMat, rim2Mat],
         geos: [geo, coreGeo, rimGeo],
         update(p) {
           const pulse = Math.sin(p * Math.PI);
-          core.scale.setScalar(0.4 + pulse * 1.05);
-          coreMat.opacity = pulse * 0.88;
-          rim.scale.setScalar(0.5 + p * 1.85);
-          rim.rotation.y = p * 5.0;
-          rim.rotation.z = p * 2.5;
+          core.scale.setScalar(0.45 + pulse * 1.15);
+          coreMat.opacity = pulse * 0.92;
+          rim.scale.setScalar(0.55 + p * 3.8);
+          rim.rotation.y = p * 5.2;
+          rim.rotation.z = p * 2.8;
           rimMat.opacity = (1 - p) * 0.95;
+
+          rim2.scale.setScalar(0.45 + p * 2.6);
+          rim2.rotation.y = -p * 6.0;
+          rim2.rotation.x = Math.PI / 3 + p * 3.2;
+          rim2Mat.opacity = (1 - p) * 0.9;
         }
       };
     }
@@ -447,8 +479,10 @@ const DOOM_RECIPES = {
   doom_shield: {
     duration: 0.95,
     build(group, scale) {
-      const geo = createEmitterGeometry(140, (i) => {
-        if (i < 80) {
+      const pCount = QUALITY.id === 'low' ? 76 : 140;
+      const split = Math.floor(pCount * 0.58);
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < split) {
           const th = Math.random() * Math.PI * 2;
           const ph = Math.acos(2 * Math.random() - 1);
           const r = 1.85;
@@ -457,35 +491,193 @@ const DOOM_RECIPES = {
             py: Math.cos(ph) * r * scale,
             pz: Math.sin(ph) * Math.sin(th) * r * scale,
             vx: r * 1.25, vy: 1.4, vz: 0,
-            phase: i / 80, size: 0.72, mode: 1
+            phase: i / split, size: 0.75, mode: 1
           };
         }
         return {
-          vx: 3.1 + Math.random() * 0.4, vy: 0, vz: 0,
-          phase: (i - 80) / 60, size: 0.92, mode: 3
+          vx: 3.4 + Math.random() * 0.5, vy: 0, vz: 0,
+          phase: (i - split) / Math.max(1, pCount - split), size: 0.95, mode: 3
         };
       });
-      const mat = makeMaterial(0x6ee7b7, 0x22c55e, 0.95, scale, 1.85);
+      const mat = makeMaterial(0x6ee7b7, 0xfacc15, 0.95, scale, 1.95);
       const pts = new THREE.Points(geo, mat);
       pts.frustumCulled = false;
       group.add(pts);
 
-      const domeGeo = new THREE.IcosahedronGeometry(1.75 * scale, 1);
-      const domeMat = new THREE.MeshBasicMaterial({
-        color: 0x27f584, wireframe: true, transparent: true, opacity: 0.72,
-        blending: THREE.AdditiveBlending, depthWrite: false
-      });
+      const domeGeo = new THREE.SphereGeometry(1.8 * scale, 26, 18);
+      const domeMat = createForcefieldMaterial(0x27f584, 0xffd166, 0.92);
       const dome = new THREE.Mesh(domeGeo, domeMat);
       group.add(dome);
 
       return {
         mats: [mat, domeMat],
         geos: [geo, domeGeo],
-        update(p) {
-          dome.scale.setScalar(0.65 + (1 - Math.pow(1 - p, 3)) * 1.05);
+        update(p, elapsed) {
+          dome.scale.setScalar(0.72 + (1 - Math.pow(1 - p, 3)) * 1.15);
           dome.rotation.y = p * 2.4;
-          dome.rotation.x = p * 1.2;
-          domeMat.opacity = (1 - p) * 0.78;
+          domeMat.uniforms.uTime.value = elapsed * 2.2;
+          domeMat.uniforms.uOvercharge.value = 1.0;
+          domeMat.uniforms.uOpacity.value = (1 - p) * 0.92;
+        }
+      };
+    }
+  },
+
+  empress_shield: {
+    duration: 0.85,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 64 : 110;
+      const geo = createEmitterGeometry(pCount, (i) => ({
+        vx: 2.8 + Math.random() * 0.8, vy: 1.2 + Math.random() * 1.2, vz: 0,
+        phase: i / pCount, size: 0.78, mode: i % 2 === 0 ? 1 : 3
+      }));
+      const mat = makeMaterial(0xe0aaff, 0xffd166, 0.85, scale, 1.9);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const domeGeo = new THREE.SphereGeometry(1.8 * scale, 24, 18);
+      const domeMat = createForcefieldMaterial(0xc77dff, 0xffe066, 0.9);
+      const dome = new THREE.Mesh(domeGeo, domeMat);
+      group.add(dome);
+
+      return {
+        mats: [mat, domeMat],
+        geos: [geo, domeGeo],
+        update(p, elapsed) {
+          dome.scale.setScalar(0.75 + (1 - Math.pow(1 - p, 3)) * 1.05);
+          domeMat.uniforms.uTime.value = elapsed * 2.0;
+          domeMat.uniforms.uOpacity.value = (1 - p) * 0.88;
+        }
+      };
+    }
+  },
+
+  empress_dim: {
+    duration: 1.25,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 96 : 190;
+      const split = Math.floor(pCount * 0.62);
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < split) {
+          // Swirling astral mirror-prism helix motes
+          return {
+            py: -0.6,
+            vx: 1.6 + Math.random() * 2.4, vy: 4.2 + Math.random() * 3.8, vz: 0,
+            phase: i / split, size: 0.95 + Math.random() * 0.7,
+            spin: (i % 2 === 0 ? 1 : -1) * 2.9, mode: 1
+          };
+        }
+        return {
+          py: -0.4,
+          vx: 7.5 + Math.random() * 1.8, vy: 0, vz: 0,
+          phase: (i - split) / Math.max(1, pCount - split), size: 1.1, mode: 3
+        };
+      });
+      const mat = makeMaterial(0xe0aaff, 0x38bdf8, 1.25, scale, 2.05);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      // Iridescent PBR mirror-prism shards unfolding into another dimension
+      const MatClass = QUALITY.enablePhysicalMat ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+      const shardGeo = new THREE.OctahedronGeometry(0.38 * scale, 0);
+      const shardMat = new MatClass({
+        color: 0xf5d0fe,
+        emissive: 0xc026d3,
+        emissiveIntensity: 0.75,
+        metalness: 0.95,
+        roughness: 0.05,
+        ...(QUALITY.enablePhysicalMat ? { clearcoat: 1.0, iridescence: 1.0, iridescenceIOR: 1.8 } : {}),
+        transparent: true,
+        opacity: 0.92
+      });
+      const shards = [];
+      for (let s = 0; s < 6; s++) {
+        const sm = new THREE.Mesh(shardGeo, shardMat);
+        sm.scale.set(0.65, 1.85, 0.22);
+        group.add(sm);
+        shards.push(sm);
+      }
+
+      const riftGeo = new THREE.SphereGeometry(1.9 * scale, 24, 18);
+      const riftMat = createForcefieldMaterial(0xc77dff, 0x38bdf8, 0.85);
+      const rift = new THREE.Mesh(riftGeo, riftMat);
+      group.add(rift);
+
+      return {
+        mats: [mat, shardMat, riftMat],
+        geos: [geo, shardGeo, riftGeo],
+        update(p, elapsed) {
+          const ease = 1 - Math.pow(1 - p, 3);
+          for (let s = 0; s < shards.length; s++) {
+            const ang = (s / shards.length) * Math.PI * 2 + p * 4.2;
+            const rad = (0.7 + ease * 2.8) * scale;
+            shards[s].position.set(Math.cos(ang) * rad, (0.2 + p * 1.8) * scale, Math.sin(ang) * rad);
+            shards[s].rotation.set(p * 5 + s, ang, p * 3);
+          }
+          shardMat.opacity = (1 - p) * 0.95;
+          rift.scale.setScalar(0.5 + ease * 2.2);
+          riftMat.uniforms.uTime.value = elapsed * 2.5;
+          riftMat.uniforms.uOvercharge.value = 1.0;
+          riftMat.uniforms.uOpacity.value = (1 - p) * 0.88;
+        }
+      };
+    }
+  },
+
+  empress_dim_break: {
+    duration: 1.05,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 90 : 180;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < pCount * 0.68) {
+          const [vx, vy, vz] = randDir(6.5, 16.5);
+          return { vx, vy: Math.abs(vy) * 0.7 + 1.5, vz, size: 0.95 + Math.random() * 0.85, mode: 0 };
+        }
+        return {
+          vx: 8.2 + Math.random() * 1.5, vy: 0, vz: 0,
+          phase: i / pCount, size: 1.15, mode: 3
+        };
+      });
+      const mat = makeMaterial(0xf5d0fe, 0x27f584, 1.05, scale, 2.2);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      // Shattering PBR mirror glass fragments flying outward
+      const MatClass = QUALITY.enablePhysicalMat ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+      const fragGeo = new THREE.OctahedronGeometry(0.32 * scale, 0);
+      const fragMat = new MatClass({
+        color: 0xffffff,
+        emissive: 0xd946ef,
+        emissiveIntensity: 1.1,
+        metalness: 0.96,
+        roughness: 0.04,
+        ...(QUALITY.enablePhysicalMat ? { clearcoat: 1.0, iridescence: 1.0 } : {}),
+        transparent: true,
+        opacity: 0.95
+      });
+      const frags = [];
+      for (let k = 0; k < 8; k++) {
+        const fm = new THREE.Mesh(fragGeo, fragMat);
+        fm.scale.set(0.8, 1.4, 0.18);
+        group.add(fm);
+        frags.push(fm);
+      }
+
+      return {
+        mats: [mat, fragMat],
+        geos: [geo, fragGeo],
+        update(p) {
+          const ease = 1 - Math.pow(1 - p, 2.4);
+          for (let k = 0; k < frags.length; k++) {
+            const ang = (k / frags.length) * Math.PI * 2 + 0.35;
+            const r = (0.4 + ease * 3.8) * scale;
+            frags[k].position.set(Math.cos(ang) * r, (0.8 + Math.sin(p * Math.PI) * 1.4 - p * p * 1.6) * scale, Math.sin(ang) * r);
+            frags[k].rotation.set(p * 9 + k, p * 7, p * 6 + k);
+          }
+          fragMat.opacity = (1 - p) * 0.95;
         }
       };
     }
@@ -544,7 +736,10 @@ const POOL_SIZES = {
   doom_ult: 2,
   doom_void: 2,
   doom_shield: 2,
-  doom_swap: 3
+  doom_swap: 3,
+  empress_shield: 2,
+  empress_dim: 2,
+  empress_dim_break: 2
 };
 
 export class DoomParticleVFX {

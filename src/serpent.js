@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { QUALITY } from './quality.js';
+import { createForcefieldMaterial } from './forcefield.js';
 
 let _serpentPBRCache = null;
 
@@ -376,15 +377,11 @@ export function spawnCyberSerpent(cfg, auraGeo, shieldGeo) {
   ring.position.y = 0.06;
   root.add(ring);
 
-  const shieldMat = new THREE.MeshBasicMaterial({
-    color: cfg.accent,
-    transparent: true,
-    opacity: 0.28,
-    wireframe: true
-  });
+  const shieldMat = createForcefieldMaterial(cfg.accent, 0x80ffea, 0.84);
   const shieldDome = new THREE.Mesh(shieldGeo, shieldMat);
   shieldDome.position.y = 1.35;
   shieldDome.visible = false;
+  shieldDome.renderOrder = 4;
   root.add(shieldDome);
 
   const materials = [scaleMat, darkPlateMat, glowMat];

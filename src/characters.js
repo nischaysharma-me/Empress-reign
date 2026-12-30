@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { buildCharacterMaterialByName } from './pbr.js';
+import { createForcefieldMaterial } from './forcefield.js';
 
 export const CHARACTER_CONFIG = {
   doom: {
@@ -70,7 +71,7 @@ export class CharacterLibrary {
     this.templates = {};
     this.textureCache = {};
     this._auraRingGeo = new THREE.RingGeometry(0.75, 0.98, 28);
-    this._shieldDomeGeo = new THREE.SphereGeometry(1.75, 20, 14);
+    this._shieldDomeGeo = new THREE.SphereGeometry(1.78, 28, 20);
   }
 
   async loadAll(onProgress) {
@@ -297,15 +298,15 @@ export class CharacterLibrary {
     ring.position.y = 0.06;
     root.add(ring);
 
-    const shieldMat = new THREE.MeshBasicMaterial({
-      color: cfg.id === 'doom' ? 0x27f584 : 0xffd166,
-      transparent: true,
-      opacity: 0.28,
-      wireframe: true
-    });
+    const shieldMat = createForcefieldMaterial(
+      cfg.id === 'doom' ? 0x27f584 : 0xc77dff,
+      cfg.id === 'doom' ? 0xffd166 : 0xffe066,
+      0.86
+    );
     const shieldDome = new THREE.Mesh(this._shieldDomeGeo, shieldMat);
     shieldDome.position.y = 1.25;
     shieldDome.visible = false;
+    shieldDome.renderOrder = 4;
     root.add(shieldDome);
 
     let mixer = null;

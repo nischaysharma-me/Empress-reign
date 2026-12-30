@@ -111,7 +111,7 @@ export const HYBRID_CREATURES = [
 export const HYBRID_BY_ID = Object.fromEntries(HYBRID_CREATURES.map(c => [c.id, c]));
 
 const _auraGeo = new THREE.RingGeometry(0.8, 1.05, 24);
-const _shieldGeo = new THREE.SphereGeometry(1.8, 18, 12);
+const _shieldGeo = new THREE.SphereGeometry(1.82, 26, 18);
 
 /**
  * Spawns one of the 6 upgraded hybrid creatures — ALL with real

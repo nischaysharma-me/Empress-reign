@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { QUALITY } from './quality.js';
+import { createForcefieldMaterial } from './forcefield.js';
 
 let _pbrCache = null;
 let _geoCache = null;
@@ -1125,15 +1126,11 @@ export function spawnRuneChimera(cfg, auraGeo, shieldGeo) {
   ring.position.y = 0.06;
   root.add(ring);
 
-  const shieldMat = new THREE.MeshBasicMaterial({
-    color: cfg.accent,
-    transparent: true,
-    opacity: 0.28,
-    wireframe: true
-  });
+  const shieldMat = createForcefieldMaterial(cfg.accent, 0xfbbf24, 0.86);
   const shieldDome = new THREE.Mesh(shieldGeo, shieldMat);
   shieldDome.position.y = 1.45;
   shieldDome.visible = false;
+  shieldDome.renderOrder = 4;
   root.add(shieldDome);
 
   const materials = [mainMat, wingMat, trimMat, runeMat];

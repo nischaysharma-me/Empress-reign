@@ -260,11 +260,14 @@ class BattleRoyaleGame {
       this._paused = document.hidden;
       if (!document.hidden) this._lastTime = performance.now();
     });
-    // Pre-compile all Blast/VFX & Doom GPU particle shaders during loading so first Blast never lags!
+    // Pre-compile all Blast/VFX, Forcefield & Doom/Empress GPU particle shaders during loading!
     this.chargeOrb.visible = true;
+    const sampleShield = this.showcaseModels?.[0]?.shieldDome;
+    if (sampleShield) sampleShield.visible = true;
     this.effekseer.prewarmStart();
     this.fx.prewarm(this.renderer, this.camera);
     this.effekseer.prewarmEnd();
+    if (sampleShield) sampleShield.visible = false;
     this.chargeOrb.visible = false;
     this.state = 'title';
     this.ui.showTitle();
@@ -850,7 +853,7 @@ class BattleRoyaleGame {
 
     for (let i = 0; i < this.fighters.length; i++) {
       const f = this.fighters[i];
-      if (!f.alive || f === player || f.teamOwner === player) continue;
+      if (!f.alive || f === player || f.teamOwner === player || (f.dimensionTimer || 0) > 0) continue;
       consider(f.x, f.y + 1.35, f.z, (f.moveX || 0) + f.vx, (f.moveZ || 0) + f.vz);
     }
     for (let i = 0; i < this.practiceTargets.length; i++) {
@@ -1041,13 +1044,18 @@ class BattleRoyaleGame {
     if (actor.id === 'empress') {
       if (def.id === 'dimension') {
         this.effekseer.play('empress_dim', actor.x, actor.y + 1.2, actor.z, 1.4);
-        this.powers.activateDimension(6.0);
+        actor.dimensionTimer = 6.0;
+        this.powers.activateDimension(actor, 6.0);
         actor.powerTimer = Math.max(actor.powerTimer, 6.0);
-        actor.invulnTimer = Math.max(actor.invulnTimer, 6.0); // Cannot be hit by anybody during full Dimension Swap!
+        actor.invulnTimer = Math.max(actor.invulnTimer, 6.0); // Immune to ALL attacks while in Mirror Dimension!
         this.fx.shockwave({ x: actor.x, y: 0.4, z: actor.z }, 0xc77dff, 22, 0.65);
         sound.ult(false);
         if (isPlayer) this.screenShake = Math.max(this.screenShake, 0.4);
-        this.ui.showBanner(isPlayer ? 'MIRROR DIMENSION — UNHITTABLE!' : `${actor.name}: MIRROR DIMENSION!`, 1600);
+        this.ui.showBanner(isPlayer ? 'MIRROR DIMENSION — INVISIBLE & UNHITTABLE!' : `${actor.name} VANISHED INTO MIRROR DIMENSION!`, 1650);
+        // If activated right inside an active enemy Null-Void dome, Void immediately breaks Mirror Dimension!
+        if (this.powers.isInsideEnemyVoid(actor)) {
+          this._breakMirrorDimension(actor);
+        }
       } else if (def.id === 'fly') {
         actor.flyTimer = isPlayer ? 7.5 : 6.0;
         this.fx.shockwave({ x: actor.x, y: actor.y + 0.3, z: actor.z }, 0xffd166, 6.5, 0.4);
@@ -1085,21 +1093,83 @@ class BattleRoyaleGame {
       }
     } else if (actor.id === 'doom') {
       if (def.id === 'void') {
-        this.effekseer.play('doom_void', actor.x, actor.y + 0.4, actor.z, 1.6);
-        this.powers.spawnVoid(actor, actor.x, actor.z, 9.5, 6.5);
-        this.fx.shockwave({ x: actor.x, y: 0.3, z: actor.z }, 0x27f584, 11.0, 0.55);
-        sound.shield();
-        this.ui.showBanner(isPlayer ? 'NULL-VOID SANCTUARY!' : `${actor.name}: NULL-VOID DOME!`, 1400);
+        const voidRadius = 9.5;
+        this.effekseer.play('doom_void', actor.x, actor.y + 0.4, actor.z, 1.65);
+        this.powers.spawnVoid(actor, actor.x, actor.z, voidRadius, 6.5);
+        this.fx.shockwave({ x: actor.x, y: 0.3, z: actor.z }, 0x27f584, voidRadius + 2.2, 0.58);
+        this.fx.shockwave({ x: actor.x, y: 0.38, z: actor.z }, 0xa855f7, voidRadius * 0.85, 0.45);
+        this.physics.applyExplosionImpulse(actor.x, actor.y + 0.6, actor.z, voidRadius * 1.25, 680, 0.62);
+        sound.ult(true);
+        if (isPlayer) this.screenShake = Math.max(this.screenShake, 0.42);
+
+        // Opponents in Void range lose -60 power & take strong knockback!
+        // Empress in Mirror Dimension takes NO damage/knockback from Void, EXCEPT her Mirror Dimension BREAKS!
+        let hitCount = 0;
+        let shatteredDim = false;
+        for (let i = 0; i < this.fighters.length; i++) {
+          const other = this.fighters[i];
+          if (!other.alive || other === actor || other.teamOwner === actor || actor.teamOwner === other) continue;
+          const dx = other.x - actor.x;
+          const dz = other.z - actor.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= voidRadius) {
+            if ((other.dimensionTimer || 0) > 0) {
+              this._breakMirrorDimension(other);
+              shatteredDim = true;
+            } else {
+              this._applyDamage(other, 60, actor, true);
+              const safeDist = Math.max(0.25, dist);
+              const nx = dx / safeDist;
+              const nz = dz / safeDist;
+              const kb = 26;
+              other.vx += nx * kb;
+              other.vz += nz * kb;
+              other.vy = Math.max(other.vy, 8.5);
+              if (this.physics.ready) {
+                this.physics.setFighterVelocity(other, other.curMoveX + other.vx, 8.5, other.curMoveZ + other.vz);
+              }
+              hitCount++;
+            }
+          }
+        }
+        for (let i = 0; i < this.powers.golems.length; i++) {
+          const g = this.powers.golems[i];
+          if (g.hp <= 0 || g.owner === actor || g.owner === actor.teamOwner) continue;
+          const dx = g.x - actor.x;
+          const dz = g.z - actor.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= voidRadius) {
+            g.hp -= 60;
+            const safeDist = Math.max(0.25, dist);
+            const pushed = this.arena.resolveMovement(g.x + (dx / safeDist) * 4.5, g.z + (dz / safeDist) * 4.5, 1.0);
+            g.x = pushed.x;
+            g.z = pushed.z;
+          }
+        }
+        for (let i = 0; i < this.practiceTargets.length; i++) {
+          const t = this.practiceTargets[i];
+          if (Math.hypot(t.x - actor.x, t.z - actor.z) <= voidRadius) {
+            this._hitPracticeTarget(t, 60, true);
+          }
+        }
+
+        if (!shatteredDim) {
+          this.ui.showBanner(
+            isPlayer
+              ? (hitCount > 0 ? `NULL-VOIDPULSE: -60 POWER & KNOCKBACK!` : 'NULL-VOID SANCTUARY!')
+              : `${actor.name}: NULL-VOID PULSE (-60)!`,
+            1550
+          );
+        }
       } else if (def.id === 'swap') {
-        // Only allow swapping with LIVING entities:
-        // opponents, opponent clones, Doom's own clones, or golems (never non-living objects!)
+        // Only allow swapping with VISIBLE LIVING entities (cannot lock onto invisible Empress in Mirror Dimension!)
         let swapFighter = null;
         let swapGolem = null;
         let bestDist = 85;
 
         for (let i = 0; i < this.fighters.length; i++) {
           const f = this.fighters[i];
-          if (!f.alive || f === actor) continue;
+          if (!f.alive || f === actor || (f.dimensionTimer || 0) > 0) continue;
           const d = Math.hypot(f.x - actor.x, f.z - actor.z);
           if (d < bestDist) {
             bestDist = d;
@@ -1223,6 +1293,42 @@ class BattleRoyaleGame {
         sound.shield();
         this.ui.showBanner(isPlayer ? 'INFINITE SHIELD ACTIVE!' : `${actor.name}: INFINITE SHIELD!`, 1400);
       }
+    }
+  }
+
+  _breakMirrorDimension(f) {
+    if (!f || !f.alive || (f.dimensionTimer || 0) <= 0) return;
+    f.dimensionTimer = 0;
+    f.invulnTimer = 0;
+    this._setSpectralCloak(f, false);
+    this.powers.breakDimension(f);
+    this.effekseer.play('empress_dim_break', f.x, f.y + 1.25, f.z, 1.45);
+    this.fx.shockwave({ x: f.x, y: 0.4, z: f.z }, 0xe0aaff, 9.5, 0.52);
+    this.fx.burstAllWays({ x: f.x, y: 1.4, z: f.z }, 0xd946ef, 26, 16, 0.5);
+    sound.explosion();
+    if (f.isPlayer) this.screenShake = Math.max(this.screenShake, 0.45);
+    this.ui.showBanner('MIRROR DIMENSION SHATTERED BY VOID!', 1900);
+  }
+
+  _setSpectralCloak(f, active) {
+    if (!f || f.dimCloaked === active) return;
+    f.dimCloaked = active;
+    const mats = f.inst.materials;
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m) continue;
+      if (m.userData.origTransparent === undefined) {
+        m.userData.origTransparent = Boolean(m.transparent);
+        m.userData.origOpacity = m.opacity ?? 1.0;
+      }
+      if (active) {
+        m.transparent = true;
+        m.opacity = 0.38;
+      } else {
+        m.transparent = m.userData.origTransparent;
+        m.opacity = m.userData.origOpacity;
+      }
+      m.needsUpdate = true;
     }
   }
 
@@ -1440,6 +1546,8 @@ class BattleRoyaleGame {
       shieldTimer: 0,
       infShieldTimer: 0,
       flyTimer: 0,
+      dimensionTimer: 0,
+      dimCloaked: false,
       invulnTimer: 0,
       reviveAvailable: charId === 'empress',
       powerTimer: 0,
@@ -1503,6 +1611,7 @@ class BattleRoyaleGame {
     f.inst.shieldDome.visible = true;
     f.shield = Math.min(f.maxShield, f.shield + 28);
     _v1.set(f.x, f.y + 0.5, f.z);
+    this.effekseer.play(f.id === 'doom' ? 'doom_shield' : 'empress_shield', f.x, f.y + 1.2, f.z, 1.05);
     this.fx.shockwave(_v1, f.cfg.id === 'doom' ? 0x27f584 : 0xffd166, 4.5, 0.38);
     if (f.isPlayer) sound.shield();
   }
@@ -1722,7 +1831,7 @@ class BattleRoyaleGame {
 
     for (let i = 0; i < this.fighters.length; i++) {
       const other = this.fighters[i];
-      if (!other.alive || other === f) continue;
+      if (!other.alive || other === f || (other.dimensionTimer || 0) > 0) continue;
       const dist = Math.hypot(other.x - f.x, other.z - f.z);
       if (dist <= radius) {
         const falloff = 1 - (dist / radius) * 0.4;
@@ -1751,8 +1860,8 @@ class BattleRoyaleGame {
     if (attacker && victim.teamOwner === attacker) return;
     if (attacker && attacker.teamOwner === victim) return;
 
-    // 1. Invulnerability (full Dimension Swap / Phoenix revive) — nobody can hit her!
-    if (victim.invulnTimer > 0) return;
+    // 1. Mirror Dimension / Invulnerability — immune to ALL attacks (including Void, Ult, Fireballs, Storm)!
+    if ((victim.dimensionTimer || 0) > 0 || victim.invulnTimer > 0) return;
 
     // 2. Doom's Null-Void Sanctuary: NO ONE can attack him inside!
     if (this.powers.isProtectedByVoid(victim)) {
@@ -1949,7 +2058,7 @@ class BattleRoyaleGame {
     } else if (_v3.lengthSq() > 0.001) {
       _v3.normalize();
       const flyBoost = p.flyTimer > 0 ? 1.25 : 1.0;
-      const dimBoost = this.powers.dimensionTimer > 0 && p.id === 'empress' ? 1.3 : 1.0;
+      const dimBoost = (p.dimensionTimer || 0) > 0 ? 1.3 : 1.0;
       p.moveX = _v3.x * p.cfg.moveSpeed * speedMult * flyBoost * dimBoost;
       p.moveZ = _v3.z * p.cfg.moveSpeed * speedMult * flyBoost * dimBoost;
     }
@@ -1983,8 +2092,8 @@ class BattleRoyaleGame {
     for (let i = 0; i < this.fighters.length; i++) {
       const other = this.fighters[i];
       if (!other.alive || other === f || other === f.teamOwner || (f.teamOwner && other.teamOwner === f.teamOwner)) continue;
-      // Nobody can target Empress Reign while she is inside Dimension Swap!
-      if (other.invulnTimer > 0 && this.powers.dimensionTimer > 0) continue;
+      // Nobody can see or target Empress Reign while she is inside Mirror Dimension!
+      if ((other.dimensionTimer || 0) > 0) continue;
       const d = Math.hypot(other.x - f.x, other.z - f.z);
       if (d < bestDist) {
         bestDist = d;
@@ -2155,6 +2264,18 @@ class BattleRoyaleGame {
       f.shieldTimer = Math.max(0, f.shieldTimer - dt);
       f.infShieldTimer = Math.max(0, f.infShieldTimer - dt);
       f.flyTimer = Math.max(0, f.flyTimer - dt);
+      if (f.dimensionTimer > 0) {
+        f.dimensionTimer = Math.max(0, f.dimensionTimer - dt);
+        // Entering or standing in an active enemy Void dome immediately breaks Mirror Dimension (with 0 damage)!
+        if (f.dimensionTimer > 0 && this.powers.isInsideEnemyVoid(f)) {
+          this._breakMirrorDimension(f);
+        } else if (f.dimensionTimer <= 0 && f.dimCloaked) {
+          this._setSpectralCloak(f, false);
+        }
+      }
+      if (f.isPlayer && (f.dimensionTimer > 0) !== f.dimCloaked) {
+        this._setSpectralCloak(f, f.dimensionTimer > 0);
+      }
       f.invulnTimer = Math.max(0, f.invulnTimer - dt);
       f.powerTimer = Math.max(0, f.powerTimer - dt);
       f.dashTimer = Math.max(0, f.dashTimer - dt);
@@ -2181,9 +2302,15 @@ class BattleRoyaleGame {
         }
       }
 
-      f.inst.shieldDome.visible = f.shieldTimer > 0 || f.infShieldTimer > 0;
+      const hiddenFromPlayer = !f.isPlayer && f.dimensionTimer > 0;
+      f.inst.shieldDome.visible = !hiddenFromPlayer && (f.shieldTimer > 0 || f.infShieldTimer > 0);
       if (f.inst.shieldDome.visible) {
-        f.inst.shieldDome.rotation.y += dt * (f.infShieldTimer > 0 ? 3.8 : 1.8);
+        f.inst.shieldDome.rotation.y += dt * (f.infShieldTimer > 0 ? 1.4 : 0.85);
+        const sUni = f.inst.shieldDome.material?.uniforms;
+        if (sUni) {
+          sUni.uTime.value = this.elapsed;
+          sUni.uOvercharge.value = f.infShieldTimer > 0 ? 1.0 : 0.0;
+        }
       }
 
       const damp = Math.pow(0.02, dt);
@@ -2288,10 +2415,10 @@ class BattleRoyaleGame {
       f.inst.root.position.set(f.x, f.y, f.z);
       f.inst.root.rotation.y = f.yaw;
 
-      // Frustum-cull off-screen enemy animation & billboard updates
+      // Frustum-cull off-screen enemies AND completely hide opponents inside Mirror Dimension!
       _cullSphere.center.set(f.x, f.y + 1.3, f.z);
       _cullSphere.radius = 2.6;
-      const inView = f.isPlayer || _frustum.intersectsSphere(_cullSphere);
+      const inView = !hiddenFromPlayer && (f.isPlayer || _frustum.intersectsSphere(_cullSphere));
       f.inst.root.visible = inView;
       if (f.hpBarGroup) f.hpBarGroup.visible = inView;
 
@@ -2426,8 +2553,8 @@ class BattleRoyaleGame {
         for (let j = 0; j < this.fighters.length; j++) {
           const f = this.fighters[j];
           if (!f.alive || f === p.owner || (p.owner && f.teamOwner === p.owner) || (p.owner && p.owner.teamOwner === f)) continue;
-          // Projectiles pass cleanly through Empress Reign while in Dimension Swap!
-          if (f.invulnTimer > 0 && this.powers.dimensionTimer > 0) continue;
+          // Projectiles pass cleanly through Empress Reign while in Mirror Dimension!
+          if ((f.dimensionTimer || 0) > 0) continue;
           const dx = f.x - p.pos.x;
           const dy = (f.y + 1.35) - p.pos.y;
           const dz = f.z - p.pos.z;
@@ -2506,8 +2633,8 @@ class BattleRoyaleGame {
         for (let j = 0; j < this.fighters.length; j++) {
           const f = this.fighters[j];
           if (!f.alive || f === p.owner || (p.owner && f.teamOwner === p.owner) || (p.owner && p.owner.teamOwner === f)) continue;
-          // Projectiles pass cleanly through Empress Reign while in Dimension Swap!
-          if (f.invulnTimer > 0 && this.powers.dimensionTimer > 0) continue;
+          // Projectiles pass cleanly through Empress Reign while in Mirror Dimension!
+          if ((f.dimensionTimer || 0) > 0) continue;
           const dx = f.x - p.pos.x;
           const dz = f.z - p.pos.z;
           const dy = (f.y + 1.35) - p.pos.y;

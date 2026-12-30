@@ -456,7 +456,7 @@ export class UIController {
 
     for (let i = 0; i < fighters.length; i++) {
       const f = fighters[i];
-      if (!f.alive || f === player) continue;
+      if (!f.alive || f === player || (f.dimensionTimer || 0) > 0) continue;
       ctx.fillStyle = f.isRivalBoss ? '#ff4d6d' : '#ff9f1c';
       ctx.beginPath();
       ctx.arc(cx + f.x * scale, cy + f.z * scale, f.isRivalBoss ? 4.4 : 3.2, 0, Math.PI * 2);
