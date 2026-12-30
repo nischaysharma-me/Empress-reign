@@ -17,6 +17,7 @@ export class Arena {
   constructor(scene) {
     this.scene = scene;
     this.obstacles = [];
+    this.walkwayRects = [];
     this.spatialGrid = new Map();
     this.loot = [];
     this.braziers = [];
@@ -340,6 +341,7 @@ export class Arena {
   regenerateWFC(seed) {
     this._disposeArchGroup();
     this.obstacles = [];
+    this.walkwayRects = [];
     this.braziers = [];
     this.crystalInstances = [];
     this.wfcVersion++;
@@ -367,6 +369,7 @@ export class Arena {
     const addWalkwaySlab = (x, z, w, d) => {
       // Cleanly elevated at top y = +0.038 with polygonOffset so ground never z-fights!
       pushGeo(walkwayGeos, new THREE.BoxGeometry(w, 0.08, d), x, -0.002, z);
+      this.walkwayRects.push({ cx: x, cz: z, hx: w * 0.5, hz: d * 0.5, topY: 0.038 });
     };
 
     const addPillar = (x, z, h, isDoom) => {
@@ -727,6 +730,32 @@ export class Arena {
       }
     }
     return false;
+  }
+
+  /**
+   * Fast O(1)-ish exact surface height query for Foot IK & Ground Alignment.
+   */
+  getGroundHeight(x, z) {
+    const rects = this.walkwayRects;
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i];
+      if (Math.abs(x - r.cx) <= r.hx && Math.abs(z - r.cz) <= r.hz) {
+        return r.topY;
+      }
+    }
+    return 0;
+  }
+
+  /**
+   * Samples smooth arena ground normal around (x, z) for Ground Alignment.
+   */
+  getGroundNormal(x, z, out) {
+    const step = 0.45;
+    const hL = this.getGroundHeight(x - step, z);
+    const hR = this.getGroundHeight(x + step, z);
+    const hB = this.getGroundHeight(x, z - step);
+    const hF = this.getGroundHeight(x, z + step);
+    return out.set(hL - hR, step * 2, hB - hF).normalize();
   }
 
   isInsideStorm(x, z) {

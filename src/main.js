@@ -15,6 +15,7 @@ import { bakeCharacterPortraits } from './previews.js';
 import { EffekseerManager } from './effekseer.js';
 import { YukaAIManager } from './ai.js';
 import { QUALITY, ACTIVE_QUALITY_MODE, setSavedQualityMode } from './quality.js';
+import { CharacterRigDynamics } from './rig_dynamics.js';
 
 const ROSTER_NAMES = {
   doom: ['DOOMBOT ALPHA', 'DOOMBOT IRON', 'LATVERIAN GUARD'],
@@ -1545,6 +1546,9 @@ class BattleRoyaleGame {
       landSquash: 0,
       skidCooldown: 0,
       baseScale: inst.model.scale.clone(),
+      rig: new CharacterRigDynamics(inst.model, inst.action ? inst.action.getClip() : null),
+      lookTarget: { x: 0, y: 0, z: 0 },
+      hasLookTarget: false,
       yaw: opts.yaw,
       alive: true,
       hp: Math.round(cfg.maxHp * hpScale),
@@ -2184,6 +2188,10 @@ class BattleRoyaleGame {
     }
 
     if (target) {
+      f.hasLookTarget = true;
+      f.lookTarget.x = target.x;
+      f.lookTarget.y = (target.y || 0) + 1.85;
+      f.lookTarget.z = target.z;
       _v2.set(target.x - f.x, 0, target.z - f.z);
       const dist = _v2.length();
       if (dist > 0.01) {
@@ -2493,9 +2501,28 @@ class BattleRoyaleGame {
         if (f.inst.mixer) f.inst.mixer.update(dt);
         if (f.inst.animate) f.inst.animate(this.elapsed, i * 1.15);
 
+        // Procedural Foot IK, Ground Alignment, Head Look-At & Spring Bones!
+        let lookTarget = f.hasLookTarget ? f.lookTarget : null;
+        if (f.isPlayer) {
+          this.camera.getWorldDirection(_v4);
+          lookTarget = _v1.set(f.x + _v4.x * 22, f.y + 2.0 + _v4.y * 14, f.z + _v4.z * 22);
+        }
+        const rigAlign = f.rig ? f.rig.update(dt, {
+          arena: this.arena,
+          x: f.x, y: f.y, z: f.z, yaw: f.yaw,
+          localFwd, localRight,
+          vy: f.vy, yawRate,
+          grounded,
+          isDashing: f.dashTimer > 0,
+          isFlying: f.flyTimer > 0,
+          lookTarget,
+          elapsed: this.elapsed,
+          seed: i * 1.37
+        }) : null;
+
         f.inst.model.position.y = (f.inst.baseY || 0) + strideBob;
-        f.inst.model.rotation.x = -f.tiltX;
-        f.inst.model.rotation.z = f.tiltZ;
+        f.inst.model.rotation.x = -f.tiltX + (rigAlign ? rigAlign.groundPitch : 0);
+        f.inst.model.rotation.z = f.tiltZ + (rigAlign ? rigAlign.groundRoll : 0);
         f.inst.model.rotation.y = f.hipSway;
 
         // Subtle landing / footplant squash-and-stretch preserving template scale
