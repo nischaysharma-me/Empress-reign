@@ -1338,10 +1338,78 @@ html, body {
   border-color: #ff6b86;
 }
 
+/* Rotate-to-Landscape Overlay (blocks vertical play on mobile) */
+#rotate-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: radial-gradient(circle at center, #12172a 0%, #05070d 80%);
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+}
+
+.rotate-card {
+  max-width: 340px;
+  padding: 32px 24px;
+  background: rgba(10, 14, 24, 0.9);
+  border: 1.5px solid rgba(199, 125, 255, 0.45);
+  border-radius: 20px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75);
+}
+
+.rotate-phone-icon {
+  font-size: 56px;
+  margin-bottom: 14px;
+  display: inline-block;
+  animation: tiltPhone 1.8s ease-in-out infinite;
+}
+
+@keyframes tiltPhone {
+  0%, 15% { transform: rotate(0deg); }
+  55%, 80% { transform: rotate(-90deg); }
+  100% { transform: rotate(0deg); }
+}
+
+.rotate-card h2 {
+  font-family: 'Cinzel', serif;
+  font-size: 20px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #ffd166;
+  margin-bottom: 8px;
+}
+
+.rotate-card p {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.45;
+  margin-bottom: 20px;
+}
+
+/* Block vertical/portrait mode completely on mobile & narrow screens */
+@media (pointer: coarse) and (orientation: portrait), (max-width: 720px) and (orientation: portrait) {
+  #rotate-overlay {
+    display: flex !important;
+  }
+  #hud, #title-screen, #end-screen, #mobile-joy-zone, #mobile-actions, #mobile-look-zone {
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+}
+
 /* Activate mobile layout on touch devices or compact viewports */
 @media (pointer: coarse), (max-width: 900px) {
   .mobile-only { display: block; }
-  #mobile-joy-zone { display: flex; }
+  #mobile-joy-zone { display: flex; padding: 0 0 18px 18px; }
+  #mobile-actions {
+    transform: scale(0.88);
+    transform-origin: bottom right;
+    right: calc(8px + env(safe-area-inset-right, 0px));
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  }
 
   .hud-abilities,
   .controls-hint,
@@ -1351,102 +1419,143 @@ html, body {
     display: none !important;
   }
 
+  /* Top-Center Bar */
   .hud-top-center {
-    top: calc(8px + env(safe-area-inset-top, 0px));
-    gap: 6px;
+    top: calc(6px + env(safe-area-inset-top, 0px));
+    gap: 5px;
+    z-index: 22;
   }
 
   .stat-pill, .storm-pill {
-    padding: 4px 10px;
+    padding: 3px 9px;
     border-radius: 9px;
     gap: 5px;
   }
-  .stat-value { font-size: 16px; }
-  #storm-timer { font-size: 14px; }
-  #storm-phase-label, #storm-status { font-size: 10px; }
+  .stat-label { font-size: 9px; }
+  .stat-value { font-size: 15px; }
+  #storm-timer { font-size: 13px; }
+  #storm-phase-label, #storm-status { font-size: 9px; }
 
-  .minimap-wrap {
-    top: calc(8px + env(safe-area-inset-top, 0px));
-    right: calc(8px + env(safe-area-inset-right, 0px));
-    padding: 4px;
-    border-radius: 12px;
-  }
-  #minimap { width: 96px; height: 96px; }
-  .minimap-label { display: none; }
-
-  #kill-feed {
-    top: 112px;
-    right: 8px;
-    max-width: 170px;
-  }
-  .kill-item { font-size: 10px; padding: 3px 7px; }
-
-  .practice-panel {
-    top: calc(48px + env(safe-area-inset-top, 0px));
-    left: calc(8px + env(safe-area-inset-left, 0px));
-    width: 148px;
-    padding: 6px 8px;
-  }
-  .prac-btn { font-size: 10px; padding: 3px 6px; gap: 4px; }
-  .prac-btn b { min-width: 16px; height: 15px; font-size: 9px; }
-
+  /* Top-Left: HP / Shield Card (cleanly above Practice panel) */
   .hud-bottom-left {
-    top: calc(8px + env(safe-area-inset-top, 0px));
+    top: calc(6px + env(safe-area-inset-top, 0px));
     left: calc(8px + env(safe-area-inset-left, 0px));
     bottom: auto;
-    width: 166px;
+    width: 156px;
+    padding: 5px 8px;
+    border-radius: 10px;
+    z-index: 22;
+  }
+  .fighter-identity { gap: 6px; margin-bottom: 4px; }
+  .hud-emblem { width: 22px; height: 22px; font-size: 12px; border-radius: 6px; }
+  .hud-char-name { font-size: 10px; }
+  .hud-buff { font-size: 9px; }
+  .bar-group { gap: 3px; }
+  .shield-track { height: 8px; }
+  .hp-track { height: 12px; }
+  .bar-text { font-size: 8.5px; }
+
+  /* Below Top-Left HP Card: Practice Panel (ZERO overlap with HP or EXIT button!) */
+  .practice-panel {
+    top: calc(68px + env(safe-area-inset-top, 0px));
+    left: calc(8px + env(safe-area-inset-left, 0px));
+    width: 174px;
     padding: 6px 8px;
     border-radius: 10px;
+    z-index: 24;
   }
-  .hud-emblem { width: 26px; height: 26px; font-size: 14px; border-radius: 7px; }
-  .hud-char-name { font-size: 11px; }
-  .shield-track { height: 9px; }
-  .hp-track { height: 13px; }
-  .bar-text { font-size: 9px; }
+  .practice-header {
+    margin-bottom: 5px;
+    gap: 6px;
+  }
+  .practice-badge { font-size: 9px; letter-spacing: 0.12em; }
+  .prac-exit-btn {
+    font-size: 9px;
+    padding: 2px 7px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .practice-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+  }
+  .prac-btn {
+    font-size: 9px;
+    padding: 4px 5px;
+    gap: 3px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .prac-btn b { display: none; }
 
+  /* Top-Right: Compact Radar */
+  .minimap-wrap {
+    top: calc(6px + env(safe-area-inset-top, 0px));
+    right: calc(8px + env(safe-area-inset-right, 0px));
+    padding: 4px;
+    border-radius: 10px;
+    z-index: 22;
+  }
+  #minimap { width: 82px; height: 82px; }
+  .minimap-label { display: none; }
+
+  /* Below Radar: Auto-Fire Pill */
   .auto-fire-btn {
-    top: calc(112px + env(safe-area-inset-top, 0px));
+    top: calc(96px + env(safe-area-inset-top, 0px));
     right: calc(8px + env(safe-area-inset-right, 0px));
     bottom: auto;
-    padding: 5px 10px;
-    font-size: 10px;
+    padding: 4px 9px;
+    font-size: 9.5px;
+    border-radius: 9px;
+    z-index: 22;
   }
 
+  /* Below Auto-Fire: Kill Feed (ZERO overlap!) */
+  #kill-feed {
+    top: calc(128px + env(safe-area-inset-top, 0px));
+    right: calc(8px + env(safe-area-inset-right, 0px));
+    max-width: 160px;
+    z-index: 21;
+  }
+  .kill-item { font-size: 9.5px; padding: 2px 6px; }
+
+  /* Bottom-Center: Compact 1-5 Signature Powers Bar */
   .sig-powers {
-    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
     left: 50%;
     transform: translateX(-50%);
     gap: 4px;
-    z-index: 21;
+    z-index: 23;
   }
   .sig-slot {
-    min-width: 52px;
-    height: 36px;
+    min-width: 48px;
+    height: 34px;
     padding: 0 5px;
     border-radius: 8px;
   }
   .sig-key { display: none; }
-  .sig-name { font-size: 9px; margin-top: 0; }
-  .sig-time { font-size: 12px; }
+  .sig-name { font-size: 8.5px; margin-top: 0; }
+  .sig-time { font-size: 11px; }
 
+  /* Compact Landscape Title Screen */
   #title-screen {
-    padding: calc(16px + env(safe-area-inset-top, 0px)) 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 16px calc(10px + env(safe-area-inset-bottom, 0px));
   }
-  .main-title { font-size: clamp(24px, 7vw, 44px); }
-  .mode-toggle { flex-wrap: wrap; justify-content: center; gap: 4px; }
-  .mode-btn { padding: 6px 10px; }
-  .mode-title { font-size: 12px; }
-  .mode-sub { font-size: 10px; }
-  .char-select { flex-direction: row; gap: 8px; width: 96vw; }
-  .char-card { padding: 10px 12px; }
-  .char-name { font-size: 15px; }
-  .char-desc { font-size: 11px; }
-  .play-btn { padding: 11px 32px; font-size: 15px; }
-}
-
-@media (max-width: 560px) {
-  .char-select { flex-direction: column; }
-  #mobile-joy-base { width: 102px; height: 102px; }
-  #mobile-joy-knob { width: 42px; height: 42px; }
-  .sig-powers { bottom: auto; top: calc(152px + env(safe-area-inset-top, 0px)); }
+  .eyebrow { font-size: 10px; margin-bottom: 2px; }
+  .main-title { font-size: clamp(22px, 5vw, 38px); }
+  .title-bottom { gap: 8px; }
+  .mode-toggle { gap: 4px; padding: 3px; }
+  .mode-btn { padding: 5px 10px; }
+  .mode-title { font-size: 11px; }
+  .mode-sub { font-size: 9px; }
+  .char-select { flex-direction: row; gap: 8px; width: min(560px, 92vw); }
+  .char-card { padding: 8px 12px; border-radius: 10px; }
+  .char-badge { font-size: 8px; margin-bottom: 3px; }
+  .char-name { font-size: 14px; }
+  .char-desc { font-size: 10px; }
+  .wfc-bar { padding: 3px 8px 3px 12px; gap: 8px; }
+  #wfc-seed-label, .wfc-btn { font-size: 10px; }
+  .play-btn { padding: 9px 28px; font-size: 13px; }
 }

@@ -125,9 +125,9 @@ export class EffectsManager {
     });
     this._craterCursor = 0;
 
-    // 6. Instanced shattered floor stone debris chunks
+    // 6. Instanced shattered floor stone debris chunks (lightweight Lambert avoids PBR stall)
     const debrisGeo = new THREE.DodecahedronGeometry(0.28, 0);
-    const debrisMat = new THREE.MeshStandardMaterial({ color: 0x3b4559, roughness: 0.88, metalness: 0.15 });
+    const debrisMat = new THREE.MeshLambertMaterial({ color: 0x455068 });
     this.debrisInst = new THREE.InstancedMesh(debrisGeo, debrisMat, MAX_DEBRIS);
     this.debrisInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.debrisInst.frustumCulled = false;
@@ -146,7 +146,33 @@ export class EffectsManager {
     });
     this._debrisCursor = 0;
     this._activeDebris = 0;
+    this._lastFlashAt = 0;
+    this._lastCraterAt = 0;
     this.scene.add(this.debrisInst);
+  }
+
+  /**
+   * Forces GPU shader compilation & crater texture upload during loading
+   * so the very first Blast attack NEVER hitches/freezes a frame.
+   */
+  prewarm(renderer, camera) {
+    const f = this.flashPool[0];
+    const c = this.craterPool[0];
+    const r = this.ringPool[0];
+    const b = this.beamPool[0];
+    const prev = [f.mesh.visible, c.mesh.visible, r.mesh.visible, b.mesh.visible];
+    f.mesh.visible = c.mesh.visible = r.mesh.visible = b.mesh.visible = true;
+    f.mesh.position.set(0, -100, 0);
+    c.mesh.position.set(0, -100, 0);
+    r.mesh.position.set(0, -100, 0);
+    b.mesh.position.set(0, -100, 0);
+    renderer.compile(this.scene, camera);
+    f.mesh.visible = prev[0];
+    c.mesh.visible = prev[1];
+    r.mesh.visible = prev[2];
+    b.mesh.visible = prev[3];
+    // Pre-upload procedural crater texture immediately
+    if (renderer.initTexture) renderer.initTexture(this._craterTex);
   }
 
   _makeCraterTexture() {
@@ -199,6 +225,10 @@ export class EffectsManager {
   }
 
   whiteFlash(pos, scale = 3.2, color = 0xffffff, dur = 0.14) {
+    const now = performance.now();
+    if (now - this._lastFlashAt < 55) return;
+    this._lastFlashAt = now;
+
     const slot = this.flashPool.find(f => !f.active) || this.flashPool[0];
     slot.active = true;
     slot.maxScale = scale;
@@ -212,8 +242,8 @@ export class EffectsManager {
 
     this.impactLight.position.copy(pos);
     this.impactLight.color.setHex(color);
-    this.impactLight.intensity = 42;
-    this._impactLightLife = 0.16;
+    this.impactLight.intensity = 28;
+    this._impactLightLife = 0.12;
   }
 
   burstAllWays(pos, color = 0x27f584, count = 28, speed = 18, life = 0.52) {
@@ -275,6 +305,10 @@ export class EffectsManager {
   }
 
   breakFloor(x, z, size = 5.5, debrisCount = 12) {
+    const now = performance.now();
+    if (now - this._lastCraterAt < 90) return;
+    this._lastCraterAt = now;
+
     const slot = this.craterPool[this._craterCursor];
     this._craterCursor = (this._craterCursor + 1) % MAX_CRATERS;
     slot.active = true;
@@ -448,7 +482,7 @@ export class EffectsManager {
 
     if (this._impactLightLife > 0) {
       this._impactLightLife = Math.max(0, this._impactLightLife - dt);
-      this.impactLight.intensity = 42 * (this._impactLightLife / 0.16);
+      this.impactLight.intensity = 28 * (this._impactLightLife / 0.12);
     }
 
     // Cracked floor craters fade out slowly

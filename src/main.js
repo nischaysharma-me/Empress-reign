@@ -221,6 +221,10 @@ class BattleRoyaleGame {
     this.physics.syncArenaObstacles(this.arena.obstacles);
     this._buildShowcase();
     this._updateWfcLabel();
+    // Pre-compile all Blast/VFX shaders & crater texture during loading so first Blast never lags!
+    this.chargeOrb.visible = true;
+    this.fx.prewarm(this.renderer, this.camera);
+    this.chargeOrb.visible = false;
     this.state = 'title';
     this.ui.showTitle();
     this._loop();
@@ -230,6 +234,22 @@ class BattleRoyaleGame {
     const el = document.getElementById('wfc-seed-label');
     if (el && this.arena.wfcResult) {
       el.textContent = `WFC MAP #${this.arena.wfcResult.seed}`;
+    }
+  }
+
+  _tryLockLandscape() {
+    if (!this.mobile?.isTouchDevice) return;
+    const root = document.documentElement;
+    const enterFs = root.requestFullscreen || root.webkitRequestFullscreen;
+    const doLock = () => {
+      try {
+        screen.orientation?.lock?.('landscape').catch(() => {});
+      } catch {}
+    };
+    if (enterFs && !document.fullscreenElement) {
+      Promise.resolve(enterFs.call(root)).then(doLock).catch(doLock);
+    } else {
+      doLock();
     }
   }
 
@@ -276,8 +296,19 @@ class BattleRoyaleGame {
 
     document.getElementById('play-btn').addEventListener('click', () => {
       sound.unlock();
+      this._tryLockLandscape();
       this.startMatch();
     });
+
+    document.getElementById('force-landscape-btn')?.addEventListener('click', () => {
+      sound.unlock();
+      this._tryLockLandscape();
+    });
+
+    // Attempt landscape lock automatically on first mobile touch gesture
+    window.addEventListener('touchstart', () => {
+      this._tryLockLandscape();
+    }, { once: true, passive: true });
 
     document.getElementById('retry-btn').addEventListener('click', () => {
       sound.unlock();
@@ -2193,13 +2224,13 @@ class BattleRoyaleGame {
     _cullSphere.radius = Math.max(4, p.splash + 2);
     if (_frustum.intersectsSphere(_cullSphere)) {
       // 4. White Flash First!
-      this.fx.whiteFlash(p.pos, p.heavy ? 4.4 : 2.1, p.color, p.heavy ? 0.16 : 0.09);
-      // 5. Burst All Ways (full 360° spherical burst)
-      this.fx.burstAllWays(p.pos, p.color, p.heavy ? 34 : 14, p.heavy ? 20 : 11, p.heavy ? 0.56 : 0.34);
+      this.fx.whiteFlash(p.pos, p.heavy ? 3.8 : 1.9, p.color, p.heavy ? 0.14 : 0.08);
+      // 5. Burst All Ways (tuned count prevents frame spike during multi-blast impacts)
+      this.fx.burstAllWays(p.pos, p.color, p.heavy ? 20 : 11, p.heavy ? 18 : 11, p.heavy ? 0.48 : 0.32);
       // 6. Break the floor (cracked scorch crater + erupting stone chunks)
       if (p.heavy || p.splash > 0 || p.pos.y < 0.6) {
         const craterSize = Math.max(3.8, (p.splash || 4.2) * 1.15);
-        this.fx.breakFloor(p.pos.x, p.pos.z, craterSize, p.heavy ? 14 : 6);
+        this.fx.breakFloor(p.pos.x, p.pos.z, craterSize, p.heavy ? 8 : 4);
       }
     }
     // Real Jolt Physics impulse on dynamic citadel rubble blocks!

@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="screen-orientation" content="landscape" />
+  <meta name="x5-orientation" content="landscape" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#07090f" />
@@ -23,6 +25,16 @@
 
     <!-- Floating Damage Numbers -->
     <div id="damage-numbers"></div>
+
+    <!-- Mobile Portrait Blocker Overlay (Forces Horizontal Landscape Play) -->
+    <div id="rotate-overlay" aria-live="polite">
+      <div class="rotate-card">
+        <div class="rotate-phone-icon">📱</div>
+        <h2>ROTATE TO HORIZONTAL</h2>
+        <p>Turn your device sideways to play<br/>DOOM vs EMPRESS REIGN</p>
+        <button id="force-landscape-btn" class="play-btn" type="button">FULLSCREEN &amp; ROTATE</button>
+      </div>
+    </div>
 
     <!-- Loading Overlay -->
     <div id="loading-overlay">

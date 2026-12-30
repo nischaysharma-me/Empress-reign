@@ -14,6 +14,12 @@ class SoundEngine {
       this.master = this.ctx.createGain();
       this.master.gain.value = 0.28;
       this.master.connect(this.ctx.destination);
+      // Pre-bake 1 shared 1s noise buffer once (zero main-thread allocation on blasts!)
+      const len = Math.floor(this.ctx.sampleRate * 1.0);
+      this._noiseBuffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = this._noiseBuffer.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      this._lastExplosionAt = 0;
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -40,14 +46,10 @@ class SoundEngine {
   }
 
   _noise({ dur = 0.2, gain = 0.22, filterFreq = 900, delay = 0 }) {
-    if (!this.enabled || !this.ctx) return;
+    if (!this.enabled || !this.ctx || !this._noiseBuffer) return;
     const t = this.ctx.currentTime + delay;
-    const bufferSize = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
     const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
+    src.buffer = this._noiseBuffer;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.frequency.setValueAtTime(filterFreq, t);
@@ -58,6 +60,7 @@ class SoundEngine {
     filter.connect(g);
     g.connect(this.master);
     src.start(t);
+    src.stop(t + dur + 0.02);
   }
 
   shootDoom() {
@@ -107,8 +110,12 @@ class SoundEngine {
   }
 
   explosion() {
-    this._noise({ dur: 0.35, gain: 0.3, filterFreq: 420 });
-    this._tone({ type: 'sine', startFreq: 140, endFreq: 38, dur: 0.32, gain: 0.32 });
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (now - (this._lastExplosionAt || 0) < 0.07) return;
+    this._lastExplosionAt = now;
+    this._noise({ dur: 0.32, gain: 0.28, filterFreq: 420 });
+    this._tone({ type: 'sine', startFreq: 140, endFreq: 38, dur: 0.28, gain: 0.3 });
   }
 
   pickup() {
