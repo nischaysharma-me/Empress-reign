@@ -44,7 +44,7 @@ export const CHARACTER_LIBRARY = [
       astral_stalker: { badge: 'SHADOW WRAITH',  emblem: 'AS', desc: 'Fastest hybrid hunter with crystal dorsal spikes and rapid arcane bolts.',     tags: ['FAST', 'BURST', 'DASH'] },
       magma_titan:    { badge: 'MOLTEN GOLEM',   emblem: 'MT', desc: 'Hulking basalt titan with a burning core, highest HP, and explosive force.',   tags: ['HP MAX', 'SPLASH', 'TITAN'] },
       frost_mantis:   { badge: 'CRYSTAL MECH',   emblem: 'FM', desc: 'Winged insectoid-mech with razor scythes, strong shields, and rapid fire.',    tags: ['HOVER', 'SHIELD', 'BLADES'] },
-      rune_chimera:   { badge: 'WINGED BEAST',   emblem: 'RC', desc: 'Balanced armored lion-sorcerer with sweeping wings and ruby eye beams.',       tags: ['BALANCED', 'WINGS', 'RUNES'] }
+      rune_chimera:   { badge: 'MYTHIC CHIMERA', emblem: 'RC', desc: 'Sculpted bronze-rune chimera with skeletal wings, scorpion tail, and crimson volumetric mist.', tags: ['WINGS', 'VOLUMETRIC', 'RUNES'] }
     }[c.id];
     return {
       id: c.id,

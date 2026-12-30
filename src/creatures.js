@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { spawnCyberSerpent } from './serpent.js';
 import { spawnUpgradedHybrid } from './hybrids.js';
+import { spawnRuneChimera } from './chimera.js';
 
 export const HYBRID_CREATURES = [
   {
@@ -119,6 +120,9 @@ const _shieldGeo = new THREE.SphereGeometry(1.8, 18, 12);
 export function spawnHybridCreature(cfg) {
   if (cfg.id === 'void_serpent') {
     return spawnCyberSerpent(cfg, _auraGeo, _shieldGeo);
+  }
+  if (cfg.id === 'rune_chimera') {
+    return spawnRuneChimera(cfg, _auraGeo, _shieldGeo);
   }
   return spawnUpgradedHybrid(cfg, _auraGeo, _shieldGeo);
 }
