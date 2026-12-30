@@ -132,8 +132,11 @@ class BattleRoyaleGame {
     this.keys = {};
     this.mouseDownLeft = false;
     this.mouseDownRight = false;
-    this.autoFire = false;
+    // Auto-Fire defaults ON for mobile/touch devices, OFF for desktop PC
+    this.autoFire = Boolean(this.mobile?.isTouchDevice);
+    this._userToggledAutoFire = false;
     this.autoLockedTarget = false;
+    this.ui.setAutoFireUI(this.autoFire, false);
 
     // Player charge-up state
     this.chargeState = {
@@ -323,6 +326,14 @@ class BattleRoyaleGame {
   }
 
   _bindEvents() {
+    // If DevTools mobile emulation or touch screen sends a touch pointer event, enable Auto-Fire automatically
+    window.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'touch' && !this._userToggledAutoFire && !this.autoFire) {
+        this.autoFire = true;
+        this.ui.setAutoFireUI(true, false);
+      }
+    }, { passive: true });
+
     window.addEventListener('resize', () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
@@ -808,6 +819,7 @@ class BattleRoyaleGame {
   }
 
   _toggleAutoFire() {
+    this._userToggledAutoFire = true;
     this.autoFire = !this.autoFire;
     this.ui.setAutoFireUI(this.autoFire, false);
     sound.pickup();

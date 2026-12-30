@@ -27,7 +27,11 @@ export class MobileControls {
     this.lookZone = document.getElementById('mobile-look-zone');
     this.flyDownBtn = document.getElementById('mob-down-btn');
 
-    this.isTouchDevice = window.matchMedia?.('(pointer: coarse)').matches || ('ontouchstart' in window);
+    this.isTouchDevice = Boolean(
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      ('ontouchstart' in window) ||
+      (navigator.maxTouchPoints > 0 && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))
+    );
     this._bindJoystick();
     this._bindLookZone();
     this._bindButtons();
