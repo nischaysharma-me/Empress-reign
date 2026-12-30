@@ -140,6 +140,21 @@ class SoundEngine {
     });
   }
 
+  footstep(heavy = false) {
+    if (!this.enabled || !this.ctx || !this._noiseBuffer) return;
+    const jitter = 0.88 + Math.random() * 0.24;
+    this._noise({ dur: heavy ? 0.075 : 0.055, gain: heavy ? 0.085 : 0.05, filterFreq: (heavy ? 240 : 410) * jitter });
+    if (heavy) {
+      this._tone({ type: 'sine', startFreq: 92 * jitter, endFreq: 42, dur: 0.06, gain: 0.05 });
+    }
+  }
+
+  land() {
+    if (!this.enabled || !this.ctx || !this._noiseBuffer) return;
+    this._noise({ dur: 0.14, gain: 0.14, filterFreq: 310 });
+    this._tone({ type: 'sine', startFreq: 110, endFreq: 38, dur: 0.12, gain: 0.11 });
+  }
+
   startCharge(isDoom) {
     if (!this.enabled || !this.ctx) return;
     this.stopCharge();

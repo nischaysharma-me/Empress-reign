@@ -1328,6 +1328,18 @@ class BattleRoyaleGame {
       vz: 0,
       moveX: 0,
       moveZ: 0,
+      curMoveX: 0,
+      curMoveZ: 0,
+      tiltX: 0,
+      tiltZ: 0,
+      hipSway: 0,
+      stepPhase: Math.random() * Math.PI * 2,
+      lastStepSign: 1,
+      prevYaw: opts.yaw,
+      wasAirborne: false,
+      landSquash: 0,
+      skidCooldown: 0,
+      baseScale: inst.model.scale.clone(),
       yaw: opts.yaw,
       alive: true,
       hp: Math.round(cfg.maxHp * hpScale),
@@ -2042,6 +2054,35 @@ class BattleRoyaleGame {
       f.vx *= damp;
       f.vz *= damp;
 
+      // Ground friction / inertia smoothing (prevents robotic instant start/stop)
+      const grounded = f.y <= 0.25 && f.flyTimer <= 0;
+      const desiredSpdSq = f.moveX * f.moveX + f.moveZ * f.moveZ;
+      const curSpdSq = f.curMoveX * f.curMoveX + f.curMoveZ * f.curMoveZ;
+      const isAccelerating = desiredSpdSq > curSpdSq;
+      const frictionRate = f.dashTimer > 0
+        ? 22.0
+        : (grounded ? (isAccelerating ? 12.5 : 8.5) : 4.2);
+      const blend = 1 - Math.exp(-frictionRate * dt);
+
+      // Detect sharp reversal / braking skid while running fast on ground
+      f.skidCooldown = Math.max(0, f.skidCooldown - dt);
+      if (grounded && f.skidCooldown <= 0 && curSpdSq > 42 && desiredSpdSq > 16) {
+        const curSpd = Math.sqrt(curSpdSq);
+        const desSpd = Math.sqrt(desiredSpdSq);
+        const dot = (f.curMoveX * f.moveX + f.curMoveZ * f.moveZ) / (curSpd * desSpd);
+        if (dot < -0.45) {
+          f.skidCooldown = 0.28;
+          this.fx.burst({ x: f.x, y: 0.14, z: f.z }, 0xcbd5e1, 5, 4.5, 0.26);
+          if (f.isPlayer) sound.footstep(true);
+        }
+      }
+
+      f.curMoveX += (f.moveX - f.curMoveX) * blend;
+      f.curMoveZ += (f.moveZ - f.curMoveZ) * blend;
+
+      const totalVx = f.curMoveX + f.vx;
+      const totalVz = f.curMoveZ + f.vz;
+
       if (this.physics.ready) {
         let vy = this.physics.getFighterVelocityY(f);
         if (f.flyTimer > 0) {
@@ -2050,10 +2091,10 @@ class BattleRoyaleGame {
           else if (f.isPlayer && (this.keys['ControlLeft'] || this.keys['ControlRight'] || this.mobile.flyDown)) vy = -9.0;
           else vy = (6.2 - f.y) * 3.2;
         }
-        this.physics.setFighterVelocity(f, f.moveX + f.vx, vy, f.moveZ + f.vz);
+        this.physics.setFighterVelocity(f, totalVx, vy, totalVz);
       } else {
-        f.x += (f.moveX + f.vx) * dt;
-        f.z += (f.moveZ + f.vz) * dt;
+        f.x += totalVx * dt;
+        f.z += totalVz * dt;
         f.vy -= 28 * dt;
         f.y += f.vy * dt;
         if (f.y < 0) {
@@ -2064,6 +2105,16 @@ class BattleRoyaleGame {
         f.x = resolved.x;
         f.z = resolved.z;
       }
+
+      // Track airborne -> grounded landing impact for squash & dust
+      const isAirborne = f.y > 0.35;
+      if (f.wasAirborne && !isAirborne && f.flyTimer <= 0) {
+        f.landSquash = 0.16;
+        this.fx.burst({ x: f.x, y: 0.12, z: f.z }, 0xcbd5e1, 8, 6.2, 0.34);
+        if (f.isPlayer) sound.land();
+      }
+      f.wasAirborne = isAirborne;
+      f.landSquash *= Math.exp(-10.5 * dt);
 
       for (let j = 0; j < this.arena.loot.length; j++) {
         const item = this.arena.loot[j];
@@ -2109,10 +2160,73 @@ class BattleRoyaleGame {
       if (f.hpBarGroup) f.hpBarGroup.visible = inView;
 
       if (inView) {
+        const horizSpeed = Math.hypot(f.curMoveX, f.curMoveZ);
+        const speedNorm = Math.min(1.6, horizSpeed / Math.max(1, f.cfg.moveSpeed));
+
+        // Project horizontal velocity into fighter's local forward/right frame
+        const sinY = Math.sin(f.yaw);
+        const cosY = Math.cos(f.yaw);
+        const localFwd = -(f.curMoveX * sinY + f.curMoveZ * cosY);
+        const localRight = (f.curMoveX * cosY - f.curMoveZ * sinY);
+
+        // Compute angular turn velocity for natural banking into turns
+        let dYaw = f.yaw - f.prevYaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        f.prevYaw = f.yaw;
+        const yawRate = THREE.MathUtils.clamp(dYaw / Math.max(0.008, dt), -6.5, 6.5);
+
+        // Target lean: forward sprint pitch + lateral strafe/turn bank + recoil kick
+        const flyTiltBonus = f.flyTimer > 0 ? 1.55 : 1.0;
+        const targetTiltX = THREE.MathUtils.clamp((localFwd / 14) * 0.19 * flyTiltBonus, -0.22, 0.28) - f.recoil * 0.1;
+        const targetTiltZ = THREE.MathUtils.clamp((-localRight / 14) * 0.17 * flyTiltBonus + yawRate * 0.026, -0.24, 0.24);
+        const tiltBlend = 1 - Math.exp(-10.5 * dt);
+        f.tiltX += (targetTiltX - f.tiltX) * tiltBlend;
+        f.tiltZ += (targetTiltZ - f.tiltZ) * tiltBlend;
+
+        // Footstep stride phase coupled to actual ground speed
+        let strideBob = 0;
+        let hipSwayTarget = 0;
+        const isMovingGrounded = grounded && horizSpeed > 1.35;
+        if (isMovingGrounded) {
+          f.stepPhase += dt * (4.2 + speedNorm * 6.8);
+          const s = Math.sin(f.stepPhase);
+          strideBob = Math.abs(s) * 0.068 * Math.min(1.1, speedNorm);
+          hipSwayTarget = Math.cos(f.stepPhase) * 0.065 * Math.min(1.1, speedNorm);
+
+          // Trigger alternating left/right footstep dust & subtle thud at each footplant
+          const sign = s >= 0 ? 1 : -1;
+          if (sign !== f.lastStepSign) {
+            f.lastStepSign = sign;
+            const footSide = sign * 0.34;
+            const fx = f.x + cosY * footSide;
+            const fz = f.z - sinY * footSide;
+            this.fx.burst({ x: fx, y: 0.08, z: fz }, 0xcbd5e1, f.isPlayer ? 4 : 2, 2.6 + speedNorm * 1.4, 0.22);
+            if (f.isPlayer) sound.footstep(f.id === 'doom');
+            f.landSquash = Math.max(f.landSquash, 0.032 * Math.min(1.0, speedNorm));
+          }
+        } else {
+          strideBob = (Math.sin(this.elapsed * 3.8 + f.x * 0.2) * 0.5 + 0.5) * 0.022;
+        }
+        f.hipSway += (hipSwayTarget - f.hipSway) * (1 - Math.exp(-12 * dt));
+
+        // Couple FBX skeletal animation playback speed with actual movement speed
+        if (f.inst.action) {
+          const targetTs = f.dashTimer > 0 ? 1.55 : (0.72 + speedNorm * 0.68);
+          f.inst.action.timeScale += (targetTs - f.inst.action.timeScale) * Math.min(1, dt * 8);
+        }
         if (f.inst.mixer) f.inst.mixer.update(dt);
         if (f.inst.animate) f.inst.animate(this.elapsed, i * 1.15);
-        f.inst.model.position.y = (f.inst.baseY || 0) + (Math.sin(this.elapsed * 4.5 + f.x * 0.2) * 0.5 + 0.5) * 0.02;
-        f.inst.model.rotation.x = -f.recoil * 0.09;
+
+        f.inst.model.position.y = (f.inst.baseY || 0) + strideBob;
+        f.inst.model.rotation.x = -f.tiltX;
+        f.inst.model.rotation.z = f.tiltZ;
+        f.inst.model.rotation.y = f.hipSway;
+
+        // Subtle landing / footplant squash-and-stretch preserving template scale
+        const sy = 1 - f.landSquash;
+        const sxz = 1 + f.landSquash * 0.5;
+        f.inst.model.scale.set(f.baseScale.x * sxz, f.baseScale.y * sy, f.baseScale.z * sxz);
       }
 
       // State-driven emissive update on flat materials[] (zero per-frame .traverse()!)
