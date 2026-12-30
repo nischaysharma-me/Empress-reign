@@ -100,23 +100,27 @@ export class Arena {
     });
     this.scene.add(new THREE.Mesh(skyGeo, skyMat));
 
-    const hemi = new THREE.HemisphereLight(0xbcd3ff, 0x1a2a24, 1.2);
+    const hemi = new THREE.HemisphereLight(0xbcd3ff, 0x1a2a24, 0.92);
     this.scene.add(hemi);
 
-    // Key moonlight with tight player-following shadow frustum
-    this.dirLight = new THREE.DirectionalLight(0xeef4ff, 2.05);
+    // Key moonlight with rock-solid texel-snapped shadow frustum (zero floor shadow shivering!)
+    this.dirLight = new THREE.DirectionalLight(0xeef4ff, 2.25);
     this._lightOffset = new THREE.Vector3(36, 72, 32);
     this.dirLight.position.copy(this._lightOffset);
     this.dirLight.castShadow = QUALITY.shadowEnabled;
     this.dirLight.shadow.mapSize.set(QUALITY.shadowSize, QUALITY.shadowSize);
     this.dirLight.shadow.camera.near = 10;
-    this.dirLight.shadow.camera.far = 180;
-    const d = 48;
+    this.dirLight.shadow.camera.far = 200;
+    const d = 64;
+    this._shadowHalfSize = d;
+    this._lastShadowSnapX = 9999;
+    this._lastShadowSnapZ = 9999;
     this.dirLight.shadow.camera.left = -d;
     this.dirLight.shadow.camera.right = d;
     this.dirLight.shadow.camera.top = d;
     this.dirLight.shadow.camera.bottom = -d;
-    this.dirLight.shadow.bias = -0.0005;
+    this.dirLight.shadow.bias = -0.00025;
+    this.dirLight.shadow.normalBias = 0.055;
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
 
@@ -146,10 +150,16 @@ export class Arena {
   }
 
   updateShadowFocus(x, z) {
-    // Snap to texel-ish grid to avoid shadow swimming while following player
-    const sx = Math.round(x / 4) * 4;
-    const sz = Math.round(z / 4) * 4;
+    // Snap to wide shadow-texel-aligned grid so the entire floor never shimmers while moving!
+    const texelWorld = (this._shadowHalfSize * 2) / Math.max(1, QUALITY.shadowSize);
+    const snapStep = Math.max(12, Math.round(16 / texelWorld) * texelWorld);
+    const sx = Math.round(x / snapStep) * snapStep;
+    const sz = Math.round(z / snapStep) * snapStep;
+    if (sx === this._lastShadowSnapX && sz === this._lastShadowSnapZ) return;
+    this._lastShadowSnapX = sx;
+    this._lastShadowSnapZ = sz;
     this.dirLight.target.position.set(sx, 0, sz);
+    this.dirLight.target.updateMatrixWorld();
     this.dirLight.position.set(sx + this._lightOffset.x, this._lightOffset.y, sz + this._lightOffset.z);
   }
 
@@ -165,7 +175,10 @@ export class Arena {
       aoMapIntensity: 0.85,
       roughness: 0.82,
       metalness: 0.18,
-      envMapIntensity: 0.95
+      envMapIntensity: 0.9,
+      polygonOffset: true,
+      polygonOffsetFactor: 2,
+      polygonOffsetUnits: 2
     });
     const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.position.y = -4;
@@ -177,23 +190,23 @@ export class Arena {
       new THREE.MeshBasicMaterial({ color: 0x27f584, transparent: true, opacity: 0.35 })
     );
     rim.rotation.x = Math.PI / 2;
-    rim.position.y = 0.08;
+    rim.position.y = 0.12;
     this.scene.add(rim);
 
     const plazaRing = new THREE.Mesh(
       new THREE.RingGeometry(10, 10.7, 64),
-      new THREE.MeshBasicMaterial({ color: 0xc77dff, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
+      new THREE.MeshBasicMaterial({ color: 0xc77dff, side: THREE.DoubleSide, transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
     );
     plazaRing.rotation.x = -Math.PI / 2;
-    plazaRing.position.y = 0.04;
+    plazaRing.position.y = 0.08;
     this.scene.add(plazaRing);
 
     const innerRing = new THREE.Mesh(
       new THREE.RingGeometry(4.2, 4.7, 64),
-      new THREE.MeshBasicMaterial({ color: 0x27f584, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
+      new THREE.MeshBasicMaterial({ color: 0x27f584, side: THREE.DoubleSide, transparent: true, opacity: 0.65, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
     );
     innerRing.rotation.x = -Math.PI / 2;
-    innerRing.position.y = 0.05;
+    innerRing.position.y = 0.095;
     this.scene.add(innerRing);
 
     [34, 64, 92].forEach((r, idx) => {
@@ -203,11 +216,15 @@ export class Arena {
           color: idx % 2 === 0 ? 0x27f584 : 0x9b5de5,
           side: THREE.DoubleSide,
           transparent: true,
-          opacity: 0.16
+          opacity: 0.16,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2
         })
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.03;
+      ring.position.y = 0.065;
       this.scene.add(ring);
     });
   }
@@ -240,7 +257,10 @@ export class Arena {
       color: 0x3b4861,
       roughness: 0.62,
       metalness: 0.32,
-      envMapIntensity: 1.0
+      envMapIntensity: 1.0,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2
     });
     this.doomGlowMat = new THREE.MeshBasicMaterial({ color: 0x27f584 });
     this.empressGlowMat = new THREE.MeshBasicMaterial({ color: 0xc77dff });
@@ -345,8 +365,8 @@ export class Arena {
     };
 
     const addWalkwaySlab = (x, z, w, d) => {
-      // Flush with ground (top at y = +0.02) so character boots never sink into raised slabs
-      pushGeo(walkwayGeos, new THREE.BoxGeometry(w, 0.08, d), x, -0.02, z);
+      // Cleanly elevated at top y = +0.038 with polygonOffset so ground never z-fights!
+      pushGeo(walkwayGeos, new THREE.BoxGeometry(w, 0.08, d), x, -0.002, z);
     };
 
     const addPillar = (x, z, h, isDoom) => {
@@ -433,26 +453,40 @@ export class Arena {
           case 'road_ew':
             addWalkwaySlab(wx, wz, tileSize, 5.2);
             break;
-          case 'crossroad':
+          case 'crossroad': {
+            // 3 non-overlapping rectangles so ZERO coplanar walkway faces z-fight!
+            const armLen = (tileSize - 5.4) * 0.5;
             addWalkwaySlab(wx, wz, 5.4, tileSize);
-            addWalkwaySlab(wx, wz, tileSize, 5.4);
+            if (armLen > 0.05) {
+              addWalkwaySlab(wx - 2.7 - armLen * 0.5, wz, armLen, 5.4);
+              addWalkwaySlab(wx + 2.7 + armLen * 0.5, wz, armLen, 5.4);
+            }
             break;
-          case 'corner_ne':
-            addWalkwaySlab(wx, wz - tileSize / 4, 5.2, tileSize / 2 + 2.6);
-            addWalkwaySlab(wx + tileSize / 4, wz, tileSize / 2 + 2.6, 5.2);
+          }
+          case 'corner_ne': {
+            const armLen = Math.max(0.1, tileSize / 2 - 2.6);
+            addWalkwaySlab(wx, wz - tileSize / 4 + 1.3, 5.2, tileSize / 2 + 2.6);
+            addWalkwaySlab(wx + 2.6 + armLen * 0.5, wz, armLen, 5.2);
             break;
-          case 'corner_es':
-            addWalkwaySlab(wx, wz + tileSize / 4, 5.2, tileSize / 2 + 2.6);
-            addWalkwaySlab(wx + tileSize / 4, wz, tileSize / 2 + 2.6, 5.2);
+          }
+          case 'corner_es': {
+            const armLen = Math.max(0.1, tileSize / 2 - 2.6);
+            addWalkwaySlab(wx, wz + tileSize / 4 - 1.3, 5.2, tileSize / 2 + 2.6);
+            addWalkwaySlab(wx + 2.6 + armLen * 0.5, wz, armLen, 5.2);
             break;
-          case 'corner_sw':
-            addWalkwaySlab(wx, wz + tileSize / 4, 5.2, tileSize / 2 + 2.6);
-            addWalkwaySlab(wx - tileSize / 4, wz, tileSize / 2 + 2.6, 5.2);
+          }
+          case 'corner_sw': {
+            const armLen = Math.max(0.1, tileSize / 2 - 2.6);
+            addWalkwaySlab(wx, wz + tileSize / 4 - 1.3, 5.2, tileSize / 2 + 2.6);
+            addWalkwaySlab(wx - 2.6 - armLen * 0.5, wz, armLen, 5.2);
             break;
-          case 'corner_nw':
-            addWalkwaySlab(wx, wz - tileSize / 4, 5.2, tileSize / 2 + 2.6);
-            addWalkwaySlab(wx - tileSize / 4, wz, tileSize / 2 + 2.6, 5.2);
+          }
+          case 'corner_nw': {
+            const armLen = Math.max(0.1, tileSize / 2 - 2.6);
+            addWalkwaySlab(wx, wz - tileSize / 4 + 1.3, 5.2, tileSize / 2 + 2.6);
+            addWalkwaySlab(wx - 2.6 - armLen * 0.5, wz, armLen, 5.2);
             break;
+          }
           case 'arch_ns':
             addWalkwaySlab(wx, wz, 5.2, tileSize);
             addArch(wx, wz, true, isDoomSide);

@@ -66,7 +66,7 @@ class BattleRoyaleGame {
     this.renderer.shadowMap.enabled = QUALITY.shadowEnabled;
     this.renderer.shadowMap.type = QUALITY.shadowSoft ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.02;
 
     this._paused = false;
     this._frameCounter = 0;
@@ -77,8 +77,8 @@ class BattleRoyaleGame {
 
     this.scene = new THREE.Scene();
     this.scene.environment = buildCitadelEnvironment(this.renderer);
-    this.scene.environmentIntensity = 1.25;
-    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, 420);
+    this.scene.environmentIntensity = 1.12;
+    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.65, 300);
 
     this.ui = new UIController();
     this.arena = new Arena(this.scene);
