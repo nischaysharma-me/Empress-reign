@@ -12,6 +12,7 @@ import { MobileControls } from './mobile.js';
 import { HYBRID_CREATURES, HYBRID_BY_ID, spawnHybridCreature } from './creatures.js';
 import { CHARACTER_LIBRARY, LIBRARY_BY_ID, getCharacterConfig } from './roster.js';
 import { bakeCharacterPortraits } from './previews.js';
+import { EffekseerManager } from './effekseer.js';
 
 const ROSTER_NAMES = {
   doom: ['DOOMBOT ALPHA', 'DOOMBOT IRON', 'LATVERIAN GUARD'],
@@ -71,6 +72,7 @@ class BattleRoyaleGame {
     this.chars = new CharacterLibrary();
     this.physics = new JoltPhysicsWorld(this.scene);
     this.powers = new PowersManager(this.scene);
+    this.effekseer = new EffekseerManager(this.renderer);
     this.mobile = new MobileControls(this);
     this.ui.onSignatureClick = (idx) => this._triggerSignatureByIndex(idx);
 
@@ -222,6 +224,8 @@ class BattleRoyaleGame {
 
   async _init() {
     await this.physics.init((text, frac) => this.ui.setLoading(text, frac));
+    // Non-blocking Effekseer runtime probe (activates automatically if public/effekseer/ is present)
+    this.effekseer.init().catch(() => {});
     await this.chars.loadAll((text, frac) => this.ui.setLoading(text, 0.1 + frac * 0.9));
     this.physics.syncArenaObstacles(this.arena.obstacles);
     this._buildShowcase();
@@ -970,6 +974,7 @@ class BattleRoyaleGame {
 
     if (p.id === 'empress') {
       if (def.id === 'dimension') {
+        this.effekseer.play('empress_dim', p.x, p.y + 1.2, p.z, 1.4);
         this.powers.activateDimension(6.0);
         p.powerTimer = Math.max(p.powerTimer, 6.0);
         p.invulnTimer = Math.max(p.invulnTimer, 6.0); // Cannot be hit by anybody during full Dimension Swap!
@@ -983,6 +988,7 @@ class BattleRoyaleGame {
         sound.dash();
         this.ui.showBanner('ROYAL FLIGHT — SPACE/CTRL', 1400);
       } else if (def.id === 'golems') {
+        this.effekseer.play('empress_golem', p.x, p.y + 0.5, p.z, 1.2);
         this.powers.spawnStoneMonsters(p, 2, this.arena);
         this.fx.shockwave({ x: p.x, y: 0.3, z: p.z }, 0xc77dff, 7.5, 0.45);
         this.fx.breakFloor(p.x, p.z, 6.2, 10);
@@ -1005,6 +1011,7 @@ class BattleRoyaleGame {
       }
     } else if (p.id === 'doom') {
       if (def.id === 'void') {
+        this.effekseer.play('doom_void', p.x, p.y + 0.4, p.z, 1.6);
         this.powers.spawnVoid(p, p.x, p.z, 9.5, 6.5);
         this.fx.shockwave({ x: p.x, y: 0.3, z: p.z }, 0x27f584, 11.0, 0.55);
         sound.shield();
@@ -1119,6 +1126,7 @@ class BattleRoyaleGame {
         sound.ult(true);
         this.ui.showBanner('DOOMBOT CLONES DEPLOYED!', 1400);
       } else if (def.id === 'infshield') {
+        this.effekseer.play('doom_shield', p.x, p.y + 1.2, p.z, 1.25);
         p.infShieldTimer = 8.0;
         p.shield = p.maxShield;
         p.inst.shieldDome.visible = true;
@@ -1378,6 +1386,7 @@ class BattleRoyaleGame {
     }
 
     _v1.set(f.x, f.y + 1.1, f.z);
+    this.effekseer.play('dash', f.x, f.y + 1.1, f.z, 1.0);
     this.fx.burst(_v1, f.cfg.accent, 14, 10, 0.35);
     if (f.isPlayer) {
       sound.dash();
@@ -1515,6 +1524,7 @@ class BattleRoyaleGame {
       heavy: false
     });
     _v1.set(f.x, f.y + 1.5, f.z);
+    this.effekseer.play(isDoom ? 'doom_multi' : 'empress_multi', f.x, f.y + 1.5, f.z, 1.2);
     this.fx.burst(_v1, isDoom ? 0x27f584 : 0xc77dff, 14, 10, 0.32);
     if (f.isPlayer) {
       sound.releaseCharged(isDoom, 0.65);
@@ -1537,6 +1547,7 @@ class BattleRoyaleGame {
       color: isDoom ? 0x27f584 : 0xc77dff,
       life: 1.85
     });
+    this.effekseer.play(isDoom ? 'doom_primary' : 'empress_primary', f.x, f.y + 1.5, f.z, 1.0);
 
     if (f.isPlayer) {
       isDoom ? sound.shootDoom() : sound.shootEmpress();
@@ -1563,6 +1574,7 @@ class BattleRoyaleGame {
     });
 
     _v1.set(f.x, f.y + 1.5, f.z);
+    this.effekseer.play(isDoom ? 'doom_heavy' : 'empress_heavy', f.x, f.y + 1.5, f.z, 1.0 + charge * 0.65);
     this.fx.burst(_v1, isDoom ? 0x27f584 : 0xffd166, Math.round(10 + charge * 18), 7 + charge * 9, 0.35);
     if (f.isPlayer) {
       charge > 0.15 ? sound.releaseCharged(isDoom, Math.max(0.55, charge)) : sound.heavy(isDoom);
@@ -1582,6 +1594,7 @@ class BattleRoyaleGame {
     this.fx.shockwave(_v1, isDoom ? 0x27f584 : 0xc77dff, radius, 0.7);
     this.fx.shockwave(_v1, 0xffd166, radius * 0.72, 0.55);
     _v2.set(f.x, f.y + 1.4, f.z);
+    this.effekseer.play(isDoom ? 'doom_ult' : 'empress_ult', f.x, f.y + 1.0, f.z, 1.6);
     this.fx.burst(_v2, isDoom ? 0x27f584 : 0xc77dff, 36, 20, 0.7);
 
     // Batched 12-fireball radial multifire ring on Ultimate!
@@ -1688,6 +1701,7 @@ class BattleRoyaleGame {
       // Empress Reign's passive: Revive ONCE per match!
       if (victim.reviveAvailable) {
         victim.reviveAvailable = false;
+        this.effekseer.play('empress_revive', victim.x, victim.y + 0.5, victim.z, 1.6);
         victim.hp = victim.maxHp;
         victim.shield = victim.maxShield;
         victim.invulnTimer = 2.4;
@@ -2359,6 +2373,7 @@ class BattleRoyaleGame {
     _cullSphere.center.copy(p.pos);
     _cullSphere.radius = Math.max(4, p.splash + 2);
     if (_frustum.intersectsSphere(_cullSphere)) {
+      this.effekseer.play('hit_flash', p.pos.x, p.pos.y, p.pos.z, p.heavy ? 1.5 : 0.85);
       // 4. White Flash First!
       this.fx.whiteFlash(p.pos, p.heavy ? 3.8 : 1.9, p.color, p.heavy ? 0.14 : 0.08);
       // 5. Burst All Ways (tuned count prevents frame spike during multi-blast impacts)
@@ -2489,6 +2504,7 @@ class BattleRoyaleGame {
 
     this.fx.update(dt);
     this.renderer.render(this.scene, this.camera);
+    this.effekseer.updateAndDraw(dt, this.camera);
   }
 }
 
