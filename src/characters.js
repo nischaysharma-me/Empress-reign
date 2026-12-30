@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { buildCharacterMaterialByName } from './pbr.js';
 import { createForcefieldMaterial } from './forcefield.js';
@@ -9,6 +10,7 @@ export const CHARACTER_CONFIG = {
     id: 'doom',
     name: 'DOCTOR DOOM',
     shortName: 'DOOM',
+    glbUrl: '/models/doctor_doom.glb',
     modelUrl: '/models/doctor_doom.fbx',
     accent: 0x27f584,
     accentHex: '#27f584',
@@ -35,6 +37,7 @@ export const CHARACTER_CONFIG = {
     id: 'empress',
     name: 'EMPRESS REIGN',
     shortName: 'EMPRESS REIGN',
+    glbUrl: '/models/sorceress.glb',
     modelUrl: '/models/sorceress.fbx',
     accent: 0xc77dff,
     accentHex: '#c77dff',
@@ -68,6 +71,7 @@ const _tmpVert = new THREE.Vector3();
 export class CharacterLibrary {
   constructor() {
     this.loader = new FBXLoader();
+    this.gltfLoader = new GLTFLoader();
     this.templates = {};
     this.textureCache = {};
     this._auraRingGeo = new THREE.RingGeometry(0.75, 0.98, 28);
@@ -80,14 +84,30 @@ export class CharacterLibrary {
       const cfg = entries[i];
       if (onProgress) onProgress(`Loading ${cfg.name}...`, (i / entries.length) * 0.85 + 0.08);
       try {
-        const fbx = await this.loadFBX(cfg.modelUrl);
-        this.templates[cfg.id] = this._normalizeModel(fbx, cfg);
-      } catch (err) {
-        console.warn(`Could not load FBX for ${cfg.id}, using fallback figure:`, err);
-        this.templates[cfg.id] = this._createFallback(cfg);
+        // Prefer Blender-optimized GLB (65-81% fewer tris, 3-6x fewer draw calls, 66-75% smaller!)
+        const loaded = cfg.glbUrl ? await this.loadGLB(cfg.glbUrl) : await this.loadFBX(cfg.modelUrl);
+        this.templates[cfg.id] = this._normalizeModel(loaded, cfg);
+      } catch (glbErr) {
+        try {
+          const fbx = await this.loadFBX(cfg.modelUrl);
+          this.templates[cfg.id] = this._normalizeModel(fbx, cfg);
+        } catch (err) {
+          console.warn(`Could not load model for ${cfg.id}, using fallback figure:`, err);
+          this.templates[cfg.id] = this._createFallback(cfg);
+        }
       }
     }
     if (onProgress) onProgress('Arena ready!', 1);
+  }
+
+  loadGLB(url) {
+    return new Promise((resolve, reject) => {
+      this.gltfLoader.load(url, gltf => {
+        const root = gltf.scene;
+        root.animations = gltf.animations || [];
+        resolve(root);
+      }, undefined, reject);
+    });
   }
 
   loadFBX(url) {
@@ -309,13 +329,14 @@ export class CharacterLibrary {
     shieldDome.renderOrder = 4;
     root.add(shieldDome);
 
+    // Prefer Idle / Hover loop clip when multiple animations exist in GLB
     let mixer = null;
     let action = null;
     if (tpl.animations && tpl.animations.length > 0) {
       mixer = new THREE.AnimationMixer(modelClone);
-      const clip = tpl.animations[0];
-      if (clip && clip.duration > 0.05) {
-        action = mixer.clipAction(clip);
+      const preferred = tpl.animations.find(c => /idle|hover/i.test(c.name)) || tpl.animations[0];
+      if (preferred && preferred.duration > 0.05) {
+        action = mixer.clipAction(preferred);
         action.play();
       }
     }
