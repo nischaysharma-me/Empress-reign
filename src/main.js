@@ -10,6 +10,7 @@ import { JoltPhysicsWorld } from './physics.js';
 import { PowersManager, SIGNATURE_POWERS } from './powers.js';
 import { MobileControls } from './mobile.js';
 import { HYBRID_CREATURES, HYBRID_BY_ID, spawnHybridCreature } from './creatures.js';
+import { CHARACTER_LIBRARY, LIBRARY_BY_ID, getCharacterConfig } from './roster.js';
 
 const ROSTER_NAMES = {
   doom: ['DOOMBOT ALPHA', 'DOOMBOT IRON', 'LATVERIAN GUARD'],
@@ -74,6 +75,8 @@ class BattleRoyaleGame {
 
     this.state = 'loading'; // loading | title | playing | ended
     this.selectedChar = 'doom';
+    this.selectedRoster = new Set(CHARACTER_LIBRARY.map(c => c.id)); // multi-select library pool
+    this.libraryFilter = 'all';
     this.selectedMode = 'royale'; // royale | duel | practice
     this.practiceFastCd = true;
     this.practiceTargets = [];
@@ -292,6 +295,43 @@ class BattleRoyaleGame {
         this.selectedMode = btn.dataset.mode;
         document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b === btn));
       });
+    });
+
+    document.getElementById('open-library-btn')?.addEventListener('click', () => {
+      sound.unlock();
+      sound.pickup();
+      this._renderLibrary();
+      document.getElementById('char-library-modal')?.classList.remove('hidden');
+    });
+
+    document.getElementById('close-library-btn')?.addEventListener('click', () => {
+      sound.unlock();
+      document.getElementById('char-library-modal')?.classList.add('hidden');
+      this._syncLibraryBadge();
+    });
+
+    document.querySelectorAll('.lib-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        sound.unlock();
+        this.libraryFilter = tab.dataset.filter;
+        document.querySelectorAll('.lib-tab').forEach(t => t.classList.toggle('active', t === tab));
+        this._renderLibrary();
+      });
+    });
+
+    document.getElementById('lib-select-all-btn')?.addEventListener('click', () => {
+      sound.unlock();
+      CHARACTER_LIBRARY.forEach(c => this.selectedRoster.add(c.id));
+      this._renderLibrary();
+      this._syncLibraryBadge();
+    });
+
+    document.getElementById('lib-reset-btn')?.addEventListener('click', () => {
+      sound.unlock();
+      this.selectedRoster = new Set(CHARACTER_LIBRARY.map(c => c.id));
+      this.selectedChar = 'doom';
+      this._renderLibrary();
+      this._syncLibraryBadge();
     });
 
     document.getElementById('play-btn').addEventListener('click', () => {
@@ -775,13 +815,103 @@ class BattleRoyaleGame {
     sound.pickup();
   }
 
+  _syncLibraryBadge() {
+    const badge = document.getElementById('lib-count-badge');
+    if (badge) badge.textContent = `${this.selectedRoster.size}/${CHARACTER_LIBRARY.length}`;
+    const summary = document.getElementById('lib-selected-summary');
+    if (summary) {
+      const hero = LIBRARY_BY_ID[this.selectedChar];
+      summary.textContent = `${this.selectedRoster.size} selected • Playing as: ${hero ? hero.name : 'DOCTOR DOOM'}`;
+    }
+    document.querySelectorAll('.char-card').forEach(b => b.classList.toggle('selected', b.dataset.char === this.selectedChar));
+  }
+
+  _renderLibrary() {
+    const grid = document.getElementById('lib-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+
+    const items = CHARACTER_LIBRARY.filter(c => this.libraryFilter === 'all' || c.category === this.libraryFilter);
+    for (let i = 0; i < items.length; i++) {
+      const c = items[i];
+      const included = this.selectedRoster.has(c.id);
+      const isPlayer = this.selectedChar === c.id;
+
+      const card = document.createElement('div');
+      card.className = `lib-card${included ? ' included' : ''}${isPlayer ? ' is-player' : ''}`;
+      card.style.setProperty('--accent', c.accentHex);
+
+      const hpPct = Math.round((c.maxHp / 170) * 100);
+      const shPct = Math.round((c.maxShield / 120) * 100);
+      const spPct = Math.round((c.moveSpeed / 15) * 100);
+
+      card.innerHTML = `
+        <div class="lib-card-top">
+          <div class="lib-emblem">${c.emblem}</div>
+          <div class="lib-check">${included ? '✓' : ''}</div>
+        </div>
+        <div class="lib-badge">${c.badge}</div>
+        <div class="lib-name">${c.name}</div>
+        <div class="lib-desc">${c.desc}</div>
+        <div class="lib-stats">
+          <div class="lib-stat-row"><span>HP</span><div class="lib-stat-bar"><div class="lib-stat-fill" style="width:${hpPct}%"></div></div><span>${c.maxHp}</span></div>
+          <div class="lib-stat-row"><span>SHLD</span><div class="lib-stat-bar"><div class="lib-stat-fill" style="width:${shPct}%"></div></div><span>${c.maxShield}</span></div>
+          <div class="lib-stat-row"><span>SPD</span><div class="lib-stat-bar"><div class="lib-stat-fill" style="width:${spPct}%"></div></div><span>${c.moveSpeed.toFixed(0)}</span></div>
+        </div>
+        <div class="lib-tags">${c.tags.map(t => `<span class="lib-tag">${t}</span>`).join('')}</div>
+        <button class="lib-play-as-btn" type="button">${isPlayer ? '★ PLAYING AS' : 'PLAY AS'}</button>
+      `;
+
+      // Tap card to multi-select/deselect for Battle Royale / Duel pool
+      card.addEventListener('click', () => {
+        sound.unlock();
+        if (this.selectedRoster.has(c.id)) {
+          if (this.selectedRoster.size <= 2) {
+            this.ui.showBanner('KEEP AT LEAST 2 CHARACTERS SELECTED', 1100);
+            return;
+          }
+          if (this.selectedChar === c.id) {
+            // Reassign playable hero if removing current hero from pool
+            const nextHero = Array.from(this.selectedRoster).find(id => id !== c.id);
+            if (nextHero) this.selectedChar = nextHero;
+          }
+          this.selectedRoster.delete(c.id);
+        } else {
+          this.selectedRoster.add(c.id);
+        }
+        sound.pickup();
+        this._renderLibrary();
+        this._syncLibraryBadge();
+      });
+
+      // Tap PLAY AS button to play directly as this character (also ensures it's in the pool)
+      card.querySelector('.lib-play-as-btn').addEventListener('click', e => {
+        e.stopPropagation();
+        sound.unlock();
+        sound.pickup();
+        this.selectedChar = c.id;
+        this.selectedRoster.add(c.id);
+        this._renderLibrary();
+        this._syncLibraryBadge();
+      });
+
+      grid.appendChild(card);
+    }
+    this._syncLibraryBadge();
+  }
+
   _practiceSwapCharacter() {
     if (!this.player) return;
     this._cancelCharge();
     const prev = this.player;
-    const nextId = prev.id === 'doom' ? 'empress' : 'doom';
+    const pool = Array.from(this.selectedRoster);
+    const list = pool.length >= 2 ? pool : CHARACTER_LIBRARY.map(c => c.id);
+    const curIdx = list.indexOf(prev.id);
+    const nextId = list[(curIdx + 1) % list.length];
+    const nextCfg = getCharacterConfig(nextId);
+
     this.selectedChar = nextId;
-    document.querySelectorAll('.char-card').forEach(b => b.classList.toggle('selected', b.dataset.char === nextId));
+    this._syncLibraryBadge();
 
     const { x, y, z, yaw, damageDealt } = prev;
     this.physics.removeFighter(prev);
@@ -790,7 +920,7 @@ class BattleRoyaleGame {
     this.fighters = [];
 
     const nextPlayer = this._createFighter(nextId, {
-      name: CHARACTER_CONFIG[nextId].name,
+      name: nextCfg.name,
       isPlayer: true,
       x,
       z,
@@ -799,13 +929,13 @@ class BattleRoyaleGame {
     nextPlayer.y = y;
     nextPlayer.damageDealt = damageDealt;
     this.player = nextPlayer;
-    this.ui.setCharacterHUD(CHARACTER_CONFIG[nextId]);
+    this.ui.setCharacterHUD(nextCfg);
 
     sound.shield();
     _v1.set(x, y + 1.1, z);
-    this.fx.shockwave(_v1, CHARACTER_CONFIG[nextId].accent, 6.0, 0.42);
-    this.fx.burst(_v1, CHARACTER_CONFIG[nextId].accent, 20, 12, 0.45);
-    this.ui.showBanner(`SWAPPED TO ${CHARACTER_CONFIG[nextId].name}`, 1200);
+    this.fx.shockwave(_v1, nextCfg.accent, 6.0, 0.42);
+    this.fx.burst(_v1, nextCfg.accent, 20, 12, 0.45);
+    this.ui.showBanner(`SWAPPED TO ${nextCfg.name}`, 1200);
   }
 
   _triggerSignatureByIndex(idx) {
@@ -1029,12 +1159,15 @@ class BattleRoyaleGame {
     this.arena.spawnLoot(isPractice ? 12 : (isDuel ? 8 : 18));
 
     const playerId = this.selectedChar;
-    const rivalId = playerId === 'doom' ? 'empress' : 'doom';
+    const playerCfg = getCharacterConfig(playerId);
+    const selectedOthers = Array.from(this.selectedRoster).filter(id => id !== playerId);
+    const rivalId = selectedOthers[0] || (playerId === 'doom' ? 'empress' : 'doom');
+    const rivalCfg = getCharacterConfig(rivalId);
 
     if (isPractice) {
       const safe = this.arena.resolveMovement(0, 8, 1.2);
       this.player = this._createFighter(playerId, {
-        name: CHARACTER_CONFIG[playerId].name,
+        name: playerCfg.name,
         isPlayer: true,
         x: safe.x,
         z: safe.z,
@@ -1046,14 +1179,14 @@ class BattleRoyaleGame {
       this._spawnPracticeTargets();
     } else if (isDuel) {
       this.player = this._createFighter(playerId, {
-        name: CHARACTER_CONFIG[playerId].name,
+        name: playerCfg.name,
         isPlayer: true,
         x: -16,
         z: 0,
         yaw: -Math.PI / 2
       });
       this._createFighter(rivalId, {
-        name: CHARACTER_CONFIG[rivalId].name,
+        name: rivalCfg.name,
         isPlayer: false,
         isRivalBoss: true,
         x: 16,
@@ -1062,20 +1195,23 @@ class BattleRoyaleGame {
       });
       this.camYaw = -Math.PI / 2;
     } else {
-      const total = 8;
+      // Battle Royale uses your multi-selected Character Library pool (min 2)
       const spawnR = 54;
       const roster = [
-        { id: playerId, name: CHARACTER_CONFIG[playerId].name, isPlayer: true, isClone: false, isRivalBoss: false, isCreature: false },
-        { id: rivalId, name: CHARACTER_CONFIG[rivalId].name, isPlayer: false, isClone: false, isRivalBoss: true, isCreature: false },
-        ...HYBRID_CREATURES.map(c => ({
-          id: c.id,
-          name: c.name,
+        { id: playerId, name: playerCfg.name, isPlayer: true, isClone: false, isRivalBoss: false, isCreature: Boolean(HYBRID_BY_ID[playerId]) }
+      ];
+      selectedOthers.forEach((otherId, idx) => {
+        const oc = getCharacterConfig(otherId);
+        roster.push({
+          id: otherId,
+          name: oc.name,
           isPlayer: false,
           isClone: false,
-          isRivalBoss: false,
-          isCreature: true
-        }))
-      ];
+          isRivalBoss: idx === 0,
+          isCreature: Boolean(HYBRID_BY_ID[otherId])
+        });
+      });
+      const total = roster.length;
 
       roster.forEach((slot, i) => {
         const a = (i / total) * Math.PI * 2;
@@ -1105,7 +1241,7 @@ class BattleRoyaleGame {
     this.matchTime = 0;
     this._minimapAccum = 1; // draw immediately on frame 1
     this.state = 'playing';
-    this.ui.showHUD(CHARACTER_CONFIG[playerId], mode);
+    this.ui.showHUD(playerCfg, mode);
     this.ui.setAutoFireUI(this.autoFire, false);
     this.ui.setLockHint(!this.mobile.isTouchDevice);
     this.ui.showBanner(
@@ -1123,7 +1259,7 @@ class BattleRoyaleGame {
   _createFighter(charId, opts) {
     const hybridCfg = HYBRID_BY_ID[charId];
     const isCreature = Boolean(opts.isCreature || hybridCfg);
-    const cfg = isCreature ? hybridCfg : CHARACTER_CONFIG[charId];
+    const cfg = getCharacterConfig(charId);
     const inst = isCreature
       ? spawnHybridCreature(cfg)
       : this.chars.spawnInstance(charId, { isClone: opts.isClone, tint: opts.tint });

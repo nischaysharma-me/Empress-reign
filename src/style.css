@@ -301,6 +301,302 @@ html, body {
   color: #fff;
 }
 
+.lib-open-btn {
+  border: 1px solid rgba(199, 125, 255, 0.55);
+  background: rgba(199, 125, 255, 0.16);
+  color: #e9c9ff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  padding: 5px 12px;
+  border-radius: 99px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.lib-open-btn:hover {
+  background: rgba(199, 125, 255, 0.32);
+  color: #fff;
+}
+
+/* Character Library Modal */
+.lib-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 8, 16, 0.84);
+  backdrop-filter: blur(14px);
+  padding: calc(12px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px));
+}
+
+.lib-shell {
+  width: min(1040px, 100%);
+  max-height: 92dvh;
+  display: flex;
+  flex-direction: column;
+  background: rgba(10, 14, 26, 0.96);
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  border-radius: 18px;
+  padding: 16px 18px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+}
+
+.lib-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.lib-eyebrow {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: var(--muted);
+}
+
+.lib-title {
+  font-family: 'Cinzel', serif;
+  font-size: clamp(18px, 2.8vw, 28px);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  background: linear-gradient(90deg, var(--doom), var(--empress));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.lib-close-btn {
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #27f584 0%, #9b5de5 100%);
+  color: #06090f;
+  font-family: 'Cinzel', serif;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  padding: 8px 20px;
+  cursor: pointer;
+}
+
+.lib-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.lib-tabs, .lib-bulk {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lib-tab, .lib-mini-btn {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5ee;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.lib-tab.active {
+  border-color: var(--doom);
+  background: rgba(39, 245, 132, 0.16);
+  color: #b5ffd6;
+}
+
+#lib-selected-summary {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffd166;
+  margin-right: 4px;
+}
+
+.lib-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  overflow-y: auto;
+  padding-right: 4px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.lib-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: rgba(18, 24, 42, 0.85);
+  border: 1.5px solid rgba(255, 255, 255, 0.12);
+  color: #f3f6ff;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.lib-card:not(.included) {
+  opacity: 0.48;
+}
+
+.lib-card.included {
+  border-color: var(--accent, var(--doom));
+  box-shadow: inset 0 0 18px rgba(255, 255, 255, 0.04);
+}
+
+.lib-card.is-player {
+  box-shadow: 0 0 22px rgba(255, 209, 102, 0.32);
+}
+
+.lib-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lib-emblem {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Cinzel', serif;
+  font-size: 13px;
+  font-weight: 900;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1.5px solid var(--accent, var(--doom));
+  flex-shrink: 0;
+}
+
+.lib-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1.5px solid rgba(255, 255, 255, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 900;
+  color: #06090f;
+  background: transparent;
+}
+
+.lib-card.included .lib-check {
+  background: var(--accent, var(--doom));
+  border-color: var(--accent, var(--doom));
+}
+
+.lib-badge {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--accent, var(--doom));
+}
+
+.lib-name {
+  font-family: 'Cinzel', serif;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.lib-desc {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.28;
+  min-height: 28px;
+}
+
+.lib-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: #cbd5ee;
+}
+
+.lib-stat-row {
+  display: grid;
+  grid-template-columns: 36px 1fr 26px;
+  align-items: center;
+  gap: 5px;
+}
+
+.lib-stat-bar {
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.lib-stat-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent, var(--doom));
+}
+
+.lib-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.lib-tag {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #dce5fa;
+}
+
+.lib-play-as-btn {
+  margin-top: auto;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  padding: 5px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.lib-card.is-player .lib-play-as-btn {
+  border-color: #ffd166;
+  background: rgba(255, 209, 102, 0.22);
+  color: #ffe299;
+}
+
+@media (pointer: coarse), (max-width: 900px) {
+  .lib-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lib-shell { padding: 10px 12px; max-height: 94dvh; }
+}
+
 .char-select {
   display: flex;
   gap: 14px;

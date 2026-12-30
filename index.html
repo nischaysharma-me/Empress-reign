@@ -94,6 +94,7 @@
         </div>
 
         <div class="wfc-bar">
+          <button id="open-library-btn" class="lib-open-btn" type="button">★ CHARACTER LIBRARY (<span id="lib-count-badge">8/8</span>)</button>
           <span id="wfc-seed-label">WFC MAP #-----</span>
           <button id="wfc-regen-btn" class="wfc-btn" type="button">↻ REGENERATE CITADEL</button>
         </div>
@@ -269,6 +270,34 @@
           <div id="ab-ult-cd" class="ab-cd"></div>
           <span id="ab-ult-time" class="ab-time"></span>
         </div>
+      </div>
+    </div>
+
+    <!-- Character Library Multi-Select Modal -->
+    <div id="char-library-modal" class="lib-modal hidden" role="dialog" aria-label="Character Library">
+      <div class="lib-shell">
+        <div class="lib-header">
+          <div>
+            <div class="lib-eyebrow">MULTI-SELECT ROSTER POOL</div>
+            <h2 class="lib-title">CHARACTER LIBRARY</h2>
+          </div>
+          <button id="close-library-btn" class="lib-close-btn" type="button">DONE</button>
+        </div>
+
+        <div class="lib-toolbar">
+          <div class="lib-tabs">
+            <button class="lib-tab active" data-filter="all" type="button">ALL (8)</button>
+            <button class="lib-tab" data-filter="champion" type="button">CHAMPIONS (2)</button>
+            <button class="lib-tab" data-filter="hybrid" type="button">HYBRIDS (6)</button>
+          </div>
+          <div class="lib-bulk">
+            <span id="lib-selected-summary">8 selected • Playing as: DOCTOR DOOM</span>
+            <button id="lib-select-all-btn" class="lib-mini-btn" type="button">SELECT ALL</button>
+            <button id="lib-reset-btn" class="lib-mini-btn" type="button">RESET</button>
+          </div>
+        </div>
+
+        <div id="lib-grid" class="lib-grid"></div>
       </div>
     </div>
 
