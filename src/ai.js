@@ -198,6 +198,12 @@ export class YukaAIManager {
     v.steering.add(separation);
 
     const fsm = new YUKA.StateMachine(v);
+    fsm.add('chase', STATE_CHASE);
+    fsm.add('combat', STATE_COMBAT);
+    fsm.add('flank', STATE_FLANK);
+    fsm.add('retreat', STATE_RETREAT);
+    fsm.add('evade', STATE_EVADE);
+
     v.userData = {
       fighter,
       seek,
@@ -205,6 +211,7 @@ export class YukaAIManager {
       wander,
       separation,
       fsm,
+      stateName: 'chase',
       stateTimer: 1.0,
       flankDir: Math.random() > 0.5 ? 1 : -1,
       ctx: null
@@ -251,16 +258,11 @@ export class YukaAIManager {
     v.userData.ctx = context;
 
     const fsm = v.userData.fsm;
-    // Register named states lazily using a clean switch wrapper
     const stateName = v.userData.stateName || 'chase';
     const nextState = this._evalFSM(stateName, v, context);
     if (nextState !== stateName) {
       v.userData.stateName = nextState;
-      if (nextState === 'chase') STATE_CHASE.enter(v);
-      else if (nextState === 'combat') STATE_COMBAT.enter(v);
-      else if (nextState === 'flank') STATE_FLANK.enter(v);
-      else if (nextState === 'retreat') STATE_RETREAT.enter(v);
-      else if (nextState === 'evade') STATE_EVADE.enter(v);
+      fsm.changeTo(nextState);
     }
 
     const { seek, flee, wander } = v.userData;
