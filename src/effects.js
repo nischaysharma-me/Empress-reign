@@ -1,11 +1,12 @@
 import * as THREE from 'three';
+import { QUALITY } from './quality.js';
 
-const MAX_SPARKS = 640;
+const MAX_SPARKS = QUALITY.maxSparks;
 const MAX_RINGS = 28;
 const MAX_BEAMS = 10;
-const MAX_FLASHES = 12;
-const MAX_CRATERS = 16;
-const MAX_DEBRIS = 160;
+const MAX_FLASHES = QUALITY.maxFlashes;
+const MAX_CRATERS = QUALITY.maxCraters;
+const MAX_DEBRIS = QUALITY.maxDebris;
 
 const _mat4 = new THREE.Matrix4();
 const _quat = new THREE.Quaternion();

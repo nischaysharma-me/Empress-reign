@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { QUALITY } from './quality.js';
 
 let _pbrCache = null;
 let _geoCache = null;
@@ -41,7 +42,7 @@ function prepTex(canvas, isColor = false, repeat = [2, 2], clamp = false) {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.repeat.set(repeat[0], repeat[1]);
-  tex.anisotropy = 8;
+  tex.anisotropy = QUALITY.anisotropy;
   if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -87,8 +88,9 @@ function drawRuneGlyph(ctx, cx, cy, r, lineW, stroke) {
 function getChimeraPBR() {
   if (_pbrCache) return _pbrCache;
 
-  // --- 1. ARMOR PBR SET (512x512) ---
-  const size = 512;
+  // --- 1. ARMOR PBR SET (512 on HIGH, 256 on LOW/MED for 4GB RAM mobiles!) ---
+  const size = QUALITY.chimeraPbrSize;
+  const sc = size / 512;
   const aC = document.createElement('canvas');
   const hC = document.createElement('canvas');
   const rC = document.createElement('canvas');
@@ -161,13 +163,15 @@ function getChimeraPBR() {
     [128, 128], [384, 128], [256, 256], [128, 384], [384, 384], [256, 64], [256, 448]
   ];
   for (let i = 0; i < glyphCoords.length; i++) {
-    const [gx, gy] = glyphCoords[i];
-    drawRuneGlyph(h, gx, gy, 24, 5.5, 'rgb(18,18,18)');
-    drawRuneGlyph(m, gx, gy, 24, 5.0, 'rgb(50,50,50)');
-    drawRuneGlyph(r, gx, gy, 24, 4.5, 'rgb(30,30,30)');
-    drawRuneGlyph(a, gx, gy, 24, 4.0, i % 2 === 0 ? '#ff3b5c' : '#ffba3b');
-    drawRuneGlyph(e, gx, gy, 24, 4.8, i % 2 === 0 ? '#f43f5e' : '#ff9f1c');
-    drawRuneGlyph(e, gx, gy, 24, 2.0, '#ffe8d6');
+    const gx = glyphCoords[i][0] * sc;
+    const gy = glyphCoords[i][1] * sc;
+    const gr = 24 * sc;
+    drawRuneGlyph(h, gx, gy, gr, 5.5 * sc, 'rgb(18,18,18)');
+    drawRuneGlyph(m, gx, gy, gr, 5.0 * sc, 'rgb(50,50,50)');
+    drawRuneGlyph(r, gx, gy, gr, 4.5 * sc, 'rgb(30,30,30)');
+    drawRuneGlyph(a, gx, gy, gr, 4.0 * sc, i % 2 === 0 ? '#ff3b5c' : '#ffba3b');
+    drawRuneGlyph(e, gx, gy, gr, 4.8 * sc, i % 2 === 0 ? '#f43f5e' : '#ff9f1c');
+    drawRuneGlyph(e, gx, gy, gr, 2.0 * sc, '#ffe8d6');
   }
 
   // Brushed metallic directional streaks
@@ -224,9 +228,9 @@ function getChimeraPBR() {
     }
   }
   // Arcane wing sigil near center membrane
-  drawRuneGlyph(we, size * 0.48, size * 0.42, 68, 5.5, '#f43f5e');
-  drawRuneGlyph(we, size * 0.48, size * 0.42, 68, 2.2, '#ffd166');
-  drawRuneGlyph(wa, size * 0.48, size * 0.42, 68, 3.0, '#ff8fa3');
+  drawRuneGlyph(we, size * 0.48, size * 0.42, 68 * sc, 5.5 * sc, '#f43f5e');
+  drawRuneGlyph(we, size * 0.48, size * 0.42, 68 * sc, 2.2 * sc, '#ffd166');
+  drawRuneGlyph(wa, size * 0.48, size * 0.42, 68 * sc, 3.0 * sc, '#ff8fa3');
   const wnC = heightToNormal(whC, 2.4);
 
   _pbrCache = {
@@ -820,8 +824,9 @@ export function spawnRuneChimera(cfg, auraGeo, shieldGeo) {
   const pbr = getChimeraPBR();
   const geo = getChimeraGeometries();
 
-  // --- PBR MATERIALS ---
-  const mainMat = new THREE.MeshPhysicalMaterial({
+  // --- PBR MATERIALS (MeshStandardMaterial on LOW mobile tier for 4GB RAM) ---
+  const MatClass = QUALITY.enablePhysicalMat ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+  const mainMat = new MatClass({
     map: pbr.map,
     normalMap: pbr.normalMap,
     normalScale: new THREE.Vector2(1.45, 1.45),
@@ -832,14 +837,11 @@ export function spawnRuneChimera(cfg, auraGeo, shieldGeo) {
     emissiveIntensity: 1.35,
     metalness: 0.88,
     roughness: 0.42,
-    clearcoat: 0.78,
-    clearcoatRoughness: 0.16,
-    iridescence: 0.55,
-    iridescenceIOR: 1.45,
+    ...(QUALITY.enablePhysicalMat ? { clearcoat: 0.78, clearcoatRoughness: 0.16, iridescence: 0.55, iridescenceIOR: 1.45 } : {}),
     envMapIntensity: 1.7
   });
 
-  const wingMat = new THREE.MeshPhysicalMaterial({
+  const wingMat = new MatClass({
     map: pbr.wingMap,
     normalMap: pbr.wingNormal,
     normalScale: new THREE.Vector2(1.15, 1.15),
@@ -848,23 +850,20 @@ export function spawnRuneChimera(cfg, auraGeo, shieldGeo) {
     emissiveIntensity: 1.25,
     metalness: 0.08,
     roughness: 0.58,
-    sheen: 0.75,
-    sheenColor: new THREE.Color(0xff5c8a),
-    sheenRoughness: 0.42,
+    ...(QUALITY.enablePhysicalMat ? { sheen: 0.75, sheenColor: new THREE.Color(0xff5c8a), sheenRoughness: 0.42 } : {}),
     transparent: true,
     opacity: 0.9,
     side: THREE.DoubleSide,
     envMapIntensity: 1.1
   });
 
-  const trimMat = new THREE.MeshPhysicalMaterial({
+  const trimMat = new MatClass({
     color: 0xc9964c,
     normalMap: pbr.normalMap,
     normalScale: new THREE.Vector2(0.75, 0.75),
     metalness: 0.94,
     roughness: 0.24,
-    clearcoat: 0.6,
-    clearcoatRoughness: 0.14,
+    ...(QUALITY.enablePhysicalMat ? { clearcoat: 0.6, clearcoatRoughness: 0.14 } : {}),
     envMapIntensity: 1.85
   });
 
@@ -901,10 +900,12 @@ export function spawnRuneChimera(cfg, auraGeo, shieldGeo) {
   chestSigil.position.set(0, 0.04, -0.54);
   spineBones[3].add(chestSigil);
 
-  // --- DYNAMIC EMISSIVE POINT LIGHT inside the Chimera's chest rune core ---
-  const coreLight = new THREE.PointLight(0xf43f5e, 7.5, 11.5, 1.75);
-  coreLight.position.set(0, 0.08, -0.85);
-  spineBones[3].add(coreLight);
+  // --- DYNAMIC EMISSIVE POINT LIGHT inside chest rune core (skipped on LOW mobile tier) ---
+  const coreLight = QUALITY.enablePointLights ? new THREE.PointLight(0xf43f5e, 7.5, 11.5, 1.75) : null;
+  if (coreLight) {
+    coreLight.position.set(0, 0.08, -0.85);
+    spineBones[3].add(coreLight);
+  }
 
   // Floating spinning arcane rune halo behind shoulders + orbiting rune shards
   const haloMat = new THREE.MeshBasicMaterial({
@@ -1084,10 +1085,9 @@ export function spawnRuneChimera(cfg, auraGeo, shieldGeo) {
   const legR = makeLeg(1);
 
   // --- 6. VOLUMETRIC FOG LAYERS + GOD-RAY CONES + GPU EMBER PARTICLES ---
-  // Attached to root (not model) so portrait auto-framing stays tight around the body
-  // and ground mist stays flat on the floor while Chimera tilts & banks!
-  const volFog = createVolumetricFogVolume(geo.volSphereGeo);
-  root.add(volFog.mesh);
+  // Skip expensive 10-step ray-marched sphere on LOW mobile tier (keeps ground mist + rays + embers!)
+  const volFog = QUALITY.enableVolumetricFog ? createVolumetricFogVolume(geo.volSphereGeo) : null;
+  if (volFog) root.add(volFog.mesh);
 
   const groundMist = createGroundMist(geo.groundFogGeo);
   root.add(groundMist.mesh);
@@ -1110,7 +1110,7 @@ export function spawnRuneChimera(cfg, auraGeo, shieldGeo) {
     rays.push(rm);
   }
 
-  const gpuParticles = createChimeraEmbers(136);
+  const gpuParticles = createChimeraEmbers(QUALITY.chimeraEmbers);
   root.add(gpuParticles.points);
 
   // Standard game aura ring & shield dome
@@ -1145,12 +1145,15 @@ export function spawnRuneChimera(cfg, auraGeo, shieldGeo) {
   const baseY = 0;
   model.position.y = baseY;
 
+  const extraMaterials = [ringMat, shieldMat, haloMat, gpuParticles.mat, groundMist.mat, rayMat];
+  if (volFog) extraMaterials.push(volFog.mat);
+
   return {
     root,
     model,
     baseY,
     materials,
-    extraMaterials: [ringMat, shieldMat, haloMat, gpuParticles.mat, groundMist.mat, volFog.mat, rayMat],
+    extraMaterials,
     ring,
     shieldDome,
     mixer: null,
@@ -1211,8 +1214,10 @@ export function spawnRuneChimera(cfg, auraGeo, shieldGeo) {
       }
 
       // 6. Dynamic emissive lighting & pulsing runes (respect white hit-flash!)
-      coreLight.intensity = 5.5 + pulse * 5.2;
-      coreLight.color.setHex(pulse > 0.86 ? 0xfbbf24 : 0xf43f5e);
+      if (coreLight) {
+        coreLight.intensity = 5.5 + pulse * 5.2;
+        coreLight.color.setHex(pulse > 0.86 ? 0xfbbf24 : 0xf43f5e);
+      }
 
       const isHitWhite = mainMat.emissive.r > 0.98 && mainMat.emissive.g > 0.98 && mainMat.emissive.b > 0.98;
       if (!isHitWhite) {
@@ -1222,8 +1227,10 @@ export function spawnRuneChimera(cfg, auraGeo, shieldGeo) {
       }
 
       // 7. Update Volumetric Fog, Ground Mist, God-Rays, and GPU Embers
-      volFog.mat.uniforms.uTime.value = t;
-      volFog.mat.uniforms.uPulse.value = pulse;
+      if (volFog) {
+        volFog.mat.uniforms.uTime.value = t;
+        volFog.mat.uniforms.uPulse.value = pulse;
+      }
       groundMist.mat.uniforms.uTime.value = t;
       gpuParticles.mat.uniforms.uTime.value = t;
       rayMat.opacity = 0.09 + pulse * 0.1;

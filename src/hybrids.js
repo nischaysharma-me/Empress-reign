@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { QUALITY } from './quality.js';
 
 const _pbrCache = {};
 
@@ -40,7 +41,7 @@ function finalizeTex(canvas, isColor = false, repeat = [2, 2]) {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat[0], repeat[1]);
-  tex.anisotropy = 8;
+  tex.anisotropy = QUALITY.anisotropy;
   if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -305,7 +306,8 @@ export function spawnUpgradedHybrid(cfg, auraGeo, shieldGeo) {
   };
   const pr = presets[cfg.id];
 
-  const mainMat = new THREE.MeshPhysicalMaterial({
+  const MatClass = QUALITY.enablePhysicalMat ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+  const mainMat = new MatClass({
     map: pbr.map,
     normalMap: pbr.normalMap,
     normalScale: new THREE.Vector2(1.3, 1.3),
@@ -315,19 +317,17 @@ export function spawnUpgradedHybrid(cfg, auraGeo, shieldGeo) {
     emissiveIntensity: pr.em,
     metalness: pr.metal,
     roughness: pr.rough,
-    clearcoat: pr.cc,
-    clearcoatRoughness: 0.18,
-    iridescence: pr.iri,
+    ...(QUALITY.enablePhysicalMat ? { clearcoat: pr.cc, clearcoatRoughness: 0.18, iridescence: pr.iri } : {}),
     envMapIntensity: 1.55
   });
 
-  const darkMat = new THREE.MeshPhysicalMaterial({
+  const darkMat = new MatClass({
     color: cfg.secondary,
     normalMap: pbr.normalMap,
     normalScale: new THREE.Vector2(0.8, 0.8),
     roughness: 0.36,
     metalness: 0.72,
-    clearcoat: 0.45,
+    ...(QUALITY.enablePhysicalMat ? { clearcoat: 0.45 } : {}),
     envMapIntensity: 1.35
   });
 
@@ -478,7 +478,7 @@ export function spawnUpgradedHybrid(cfg, auraGeo, shieldGeo) {
   }
 
   // GPU Particle Aura (zero CPU particle loop!)
-  const gpuParticles = createGPUParticles(96, pr.pA, pr.pB, pr.pMode);
+  const gpuParticles = createGPUParticles(QUALITY.hybridParticles, pr.pA, pr.pB, pr.pMode);
   model.add(gpuParticles.points);
 
   const ringMat = new THREE.MeshBasicMaterial({

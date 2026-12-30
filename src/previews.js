@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CHARACTER_LIBRARY } from './roster.js';
 import { HYBRID_BY_ID, spawnHybridCreature } from './creatures.js';
 import { buildCitadelEnvironment } from './pbr.js';
+import { QUALITY } from './quality.js';
 
 /**
  * Bakes crisp full-body 3D hero portraits for ALL 8 characters in the Character Library
@@ -9,7 +10,7 @@ import { buildCitadelEnvironment } from './pbr.js';
  * Zero extra WebGL contexts — safe and fast on mobile and desktop!
  */
 export function bakeCharacterPortraits(renderer, charLib, sharedEnv = null) {
-  const size = 256;
+  const size = QUALITY.portraitSize || 256;
   const rt = new THREE.WebGLRenderTarget(size, size, {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
@@ -138,6 +139,7 @@ export function bakeCharacterPortraits(renderer, charLib, sharedEnv = null) {
   rt.dispose();
   pedGeo.dispose();
   pedMat.dispose();
+  outCanvas.width = outCanvas.height = 0;
 
   return portraits;
 }

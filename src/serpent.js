@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { QUALITY } from './quality.js';
 
 let _serpentPBRCache = null;
 
@@ -118,7 +119,7 @@ function getSerpentPBRMaps() {
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeat[0], repeat[1]);
-    tex.anisotropy = 8;
+    tex.anisotropy = QUALITY.anisotropy;
     if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   };
@@ -220,7 +221,8 @@ export function spawnCyberSerpent(cfg, auraGeo, shieldGeo) {
   const pbr = getSerpentPBRMaps();
 
   // Primary hex-scale bio-cyber PBR armor
-  const scaleMat = new THREE.MeshPhysicalMaterial({
+  const MatClass = QUALITY.enablePhysicalMat ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+  const scaleMat = new MatClass({
     map: pbr.map,
     normalMap: pbr.normalMap,
     normalScale: new THREE.Vector2(1.4, 1.4),
@@ -237,7 +239,7 @@ export function spawnCyberSerpent(cfg, auraGeo, shieldGeo) {
     envMapIntensity: 1.6
   });
 
-  const darkPlateMat = new THREE.MeshPhysicalMaterial({
+  const darkPlateMat = new MatClass({
     color: 0x0b1620,
     normalMap: pbr.normalMap,
     normalScale: new THREE.Vector2(0.85, 0.85),
@@ -359,7 +361,7 @@ export function spawnCyberSerpent(cfg, auraGeo, shieldGeo) {
   bones[0].add(baseCoil);
 
   // --- 2. GPU Particle Aura (GLSL ShaderMaterial) ---
-  const gpuParticles = createSerpentGPUParticles(120);
+  const gpuParticles = createSerpentGPUParticles(QUALITY.hybridParticles);
   model.add(gpuParticles.points);
 
   // Ground aura ring & shield dome

@@ -149,6 +149,7 @@ export class YukaAIManager {
     this.difficulty = 'medium';
     this._seekTarget = new YUKA.Vector3();
     this._fleeTarget = new YUKA.Vector3();
+    this._steerOut = { x: 0, z: 0, state: 'chase' };
   }
 
   getDifficultyConfig() {
@@ -245,9 +246,9 @@ export class YukaAIManager {
       : (fighter.isRivalBoss ? diff.bossSpeedMult : diff.speedMult);
     v.maxSpeed = fighter.cfg.moveSpeed * speedScale * (context.dimSlow || 1.0);
 
-    // Sync world position from Jolt/physics into Yuka vehicle
+    // Sync world position from Jolt/physics into Yuka vehicle (zero array alloc!)
     v.position.set(fighter.x, 0, fighter.z);
-    v.neighbors = [];
+    v.neighbors.length = 0;
     for (const [other, ov] of this.vehicles.entries()) {
       if (other === fighter || !other.alive) continue;
       const dSq = v.position.squaredDistanceTo(ov.position);
@@ -329,11 +330,10 @@ export class YukaAIManager {
     }
 
     v.update(dt);
-    return {
-      x: v.velocity.x,
-      z: v.velocity.z,
-      state: nextState
-    };
+    this._steerOut.x = v.velocity.x;
+    this._steerOut.z = v.velocity.z;
+    this._steerOut.state = nextState;
+    return this._steerOut;
   }
 
   _evalFSM(state, v, ctx) {

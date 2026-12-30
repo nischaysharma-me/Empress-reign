@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { QUALITY } from './quality.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createStonePBRSet, createMetalPBRSet } from './pbr.js';
 import { generateWFCGrid } from './wfc.js';
@@ -106,8 +107,8 @@ export class Arena {
     this.dirLight = new THREE.DirectionalLight(0xeef4ff, 2.05);
     this._lightOffset = new THREE.Vector3(36, 72, 32);
     this.dirLight.position.copy(this._lightOffset);
-    this.dirLight.castShadow = true;
-    this.dirLight.shadow.mapSize.set(1536, 1536);
+    this.dirLight.castShadow = QUALITY.shadowEnabled;
+    this.dirLight.shadow.mapSize.set(QUALITY.shadowSize, QUALITY.shadowSize);
     this.dirLight.shadow.camera.near = 10;
     this.dirLight.shadow.camera.far = 180;
     const d = 48;
