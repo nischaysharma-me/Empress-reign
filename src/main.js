@@ -327,37 +327,26 @@ class BattleRoyaleGame {
       this._updateWfcLabel();
     });
 
-    // Practice HUD button bindings
-    document.getElementById('prac-exit-btn')?.addEventListener('click', e => {
-      e.stopPropagation();
-      this.returnToTitle();
-    });
-    document.getElementById('prac-reset-btn')?.addEventListener('click', e => {
-      e.stopPropagation();
-      sound.unlock();
-      this._practiceResetCds();
-    });
-    document.getElementById('prac-fastcd-btn')?.addEventListener('click', e => {
-      e.stopPropagation();
-      sound.unlock();
-      this._practiceToggleFastCd();
-    });
-    document.getElementById('prac-swap-btn')?.addEventListener('click', e => {
-      e.stopPropagation();
-      sound.unlock();
-      this._practiceSwapCharacter();
-    });
-    document.getElementById('prac-wfc-btn')?.addEventListener('click', e => {
-      e.stopPropagation();
-      sound.unlock();
-      this._practiceRerollWfc();
-    });
+    // Instant multi-touch response helper for HUD buttons
+    const bindInstant = (id, fn) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        sound.unlock();
+        try { navigator.vibrate?.(10); } catch {}
+        fn();
+      });
+      el.addEventListener('click', e => e.stopPropagation());
+    };
 
-    document.getElementById('auto-fire-btn')?.addEventListener('click', e => {
-      e.stopPropagation();
-      sound.unlock();
-      this._toggleAutoFire();
-    });
+    bindInstant('prac-exit-btn', () => this.returnToTitle());
+    bindInstant('prac-reset-btn', () => this._practiceResetCds());
+    bindInstant('prac-fastcd-btn', () => this._practiceToggleFastCd());
+    bindInstant('prac-swap-btn', () => this._practiceSwapCharacter());
+    bindInstant('prac-wfc-btn', () => this._practiceRerollWfc());
+    bindInstant('auto-fire-btn', () => this._toggleAutoFire());
 
     window.addEventListener('keydown', e => {
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {

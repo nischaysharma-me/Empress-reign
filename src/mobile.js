@@ -1,8 +1,9 @@
+import { sound } from './audio.js';
+
 /**
- * Dedicated multi-touch mobile controller:
- *  - Left virtual thumbstick (moveVector x/y in -1..1) with independent touchId
- *  - Right/open screen drag-to-look (yaw/pitch delta) with independent touchId
- *  - Hold-to-charge FIRE & BLAST buttons, plus 1-tap VOLLEY, DASH, SHLD, JUMP/FLY, ULT
+ * Rock-solid multi-touch mobile controller using Pointer Events + pointer capture.
+ * Every thumb/button tracks its own independent pointerId so moving, aiming,
+ * holding FIRE/JUMP, and tapping DASH/MULTI/ULT/1-5 simultaneously never drop or stick.
  */
 export class MobileControls {
   constructor(game) {
@@ -12,13 +13,14 @@ export class MobileControls {
     this.flyDown = false;
     this.jumpHeld = false;
 
-    this.joyTouchId = null;
+    this.joyPointerId = null;
     this.joyOrigin = { x: 0, y: 0 };
     this.joyMaxRadius = 46;
 
-    this.lookTouchId = null;
+    this.lookPointerId = null;
     this.lookLast = { x: 0, y: 0 };
 
+    this.buttonCleanup = [];
     this.joyZone = document.getElementById('mobile-joy-zone');
     this.joyBase = document.getElementById('mobile-joy-base');
     this.joyKnob = document.getElementById('mobile-joy-knob');
@@ -29,6 +31,10 @@ export class MobileControls {
     this._bindJoystick();
     this._bindLookZone();
     this._bindButtons();
+  }
+
+  _haptic(ms = 10) {
+    try { navigator.vibrate?.(ms); } catch {}
   }
 
   _bindJoystick() {
@@ -43,125 +49,125 @@ export class MobileControls {
       const kx = Math.cos(angle) * clamped;
       const ky = Math.sin(angle) * clamped;
 
-      this.joyKnob.style.transform = `translate(${kx}px, ${ky}px)`;
+      this.joyKnob.style.transform = `translate3d(${kx}px, ${ky}px, 0)`;
       this.moveX = kx / this.joyMaxRadius;
       this.moveY = -ky / this.joyMaxRadius; // screen up = forward (+1)
     };
 
     const resetStick = () => {
-      this.joyTouchId = null;
+      this.joyPointerId = null;
       this.moveX = 0;
       this.moveY = 0;
-      this.joyKnob.style.transform = 'translate(0px, 0px)';
+      this.joyKnob.style.transform = 'translate3d(0px, 0px, 0)';
       this.joyBase.classList.remove('active');
     };
 
-    this.joyZone.addEventListener('touchstart', e => {
+    this.joyZone.addEventListener('pointerdown', e => {
       if (this.game.state !== 'playing') return;
+      if (this.joyPointerId !== null) return;
       e.preventDefault();
-      if (this.joyTouchId !== null) return;
-      const t = e.changedTouches[0];
-      this.joyTouchId = t.identifier;
+      e.stopPropagation();
+      sound.unlock();
+      this.joyPointerId = e.pointerId;
+      try { this.joyZone.setPointerCapture(e.pointerId); } catch {}
       const rect = this.joyBase.getBoundingClientRect();
       this.joyOrigin.x = rect.left + rect.width * 0.5;
       this.joyOrigin.y = rect.top + rect.height * 0.5;
       this.joyBase.classList.add('active');
-      updateStick(t.clientX, t.clientY);
-    }, { passive: false });
+      updateStick(e.clientX, e.clientY);
+    });
 
-    this.joyZone.addEventListener('touchmove', e => {
-      if (this.joyTouchId === null) return;
+    this.joyZone.addEventListener('pointermove', e => {
+      if (e.pointerId !== this.joyPointerId) return;
       e.preventDefault();
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        const t = e.changedTouches[i];
-        if (t.identifier === this.joyTouchId) {
-          updateStick(t.clientX, t.clientY);
-          break;
-        }
-      }
-    }, { passive: false });
+      updateStick(e.clientX, e.clientY);
+    });
 
-    const endHandler = e => {
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        if (e.changedTouches[i].identifier === this.joyTouchId) {
-          resetStick();
-          break;
-        }
-      }
+    const endStick = e => {
+      if (e.pointerId !== this.joyPointerId) return;
+      try { this.joyZone.releasePointerCapture(e.pointerId); } catch {}
+      resetStick();
     };
-    this.joyZone.addEventListener('touchend', endHandler);
-    this.joyZone.addEventListener('touchcancel', endHandler);
+    this.joyZone.addEventListener('pointerup', endStick);
+    this.joyZone.addEventListener('pointercancel', endStick);
+    this.joyZone.addEventListener('lostpointercapture', endStick);
   }
 
   _bindLookZone() {
     if (!this.lookZone) return;
 
-    this.lookZone.addEventListener('touchstart', e => {
+    this.lookZone.addEventListener('pointerdown', e => {
       if (this.game.state !== 'playing') return;
-      if (this.lookTouchId !== null) return;
-      const t = e.changedTouches[0];
-      this.lookTouchId = t.identifier;
-      this.lookLast.x = t.clientX;
-      this.lookLast.y = t.clientY;
-    }, { passive: true });
-
-    this.lookZone.addEventListener('touchmove', e => {
-      if (this.lookTouchId === null || this.game.state !== 'playing') return;
+      if (e.pointerType === 'mouse') return; // desktop mouse handled separately
+      if (this.lookPointerId !== null) return;
       e.preventDefault();
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        const t = e.changedTouches[i];
-        if (t.identifier === this.lookTouchId) {
-          const dx = t.clientX - this.lookLast.x;
-          const dy = t.clientY - this.lookLast.y;
-          this.lookLast.x = t.clientX;
-          this.lookLast.y = t.clientY;
-          this.game.camYaw -= dx * 0.0058;
-          this.game.camPitch = Math.max(-0.22, Math.min(0.82, this.game.camPitch + dy * 0.0044));
-          break;
-        }
-      }
-    }, { passive: false });
+      sound.unlock();
+      this.lookPointerId = e.pointerId;
+      try { this.lookZone.setPointerCapture(e.pointerId); } catch {}
+      this.lookLast.x = e.clientX;
+      this.lookLast.y = e.clientY;
+    });
+
+    this.lookZone.addEventListener('pointermove', e => {
+      if (e.pointerId !== this.lookPointerId || this.game.state !== 'playing') return;
+      e.preventDefault();
+      const dx = e.clientX - this.lookLast.x;
+      const dy = e.clientY - this.lookLast.y;
+      this.lookLast.x = e.clientX;
+      this.lookLast.y = e.clientY;
+      this.game.camYaw -= dx * 0.0058;
+      this.game.camPitch = Math.max(-0.22, Math.min(0.82, this.game.camPitch + dy * 0.0044));
+    });
 
     const endLook = e => {
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        if (e.changedTouches[i].identifier === this.lookTouchId) {
-          this.lookTouchId = null;
-          break;
-        }
-      }
+      if (e.pointerId !== this.lookPointerId) return;
+      try { this.lookZone.releasePointerCapture(e.pointerId); } catch {}
+      this.lookPointerId = null;
     };
-    this.lookZone.addEventListener('touchend', endLook);
-    this.lookZone.addEventListener('touchcancel', endLook);
+    this.lookZone.addEventListener('pointerup', endLook);
+    this.lookZone.addEventListener('pointercancel', endLook);
+    this.lookZone.addEventListener('lostpointercapture', endLook);
   }
 
   _bindAction(id, { onDown, onUp }) {
     const el = document.getElementById(id);
     if (!el) return;
-    el.addEventListener('touchstart', e => {
+    let activePointerId = null;
+
+    const down = e => {
       e.preventDefault();
       e.stopPropagation();
+      if (activePointerId !== null) return;
+      activePointerId = e.pointerId;
+      try { el.setPointerCapture(e.pointerId); } catch {}
+      sound.unlock();
       el.classList.add('pressed');
+      this._haptic(10);
       if (onDown) onDown();
-    }, { passive: false });
+    };
 
     const up = e => {
+      if (e.pointerId !== activePointerId) return;
       e.preventDefault();
       e.stopPropagation();
+      try { el.releasePointerCapture(e.pointerId); } catch {}
+      activePointerId = null;
       el.classList.remove('pressed');
       if (onUp) onUp();
     };
-    el.addEventListener('touchend', up, { passive: false });
-    el.addEventListener('touchcancel', up, { passive: false });
 
-    // Also allow clicking with mouse on narrow responsive previews
-    el.addEventListener('mousedown', e => {
-      e.stopPropagation();
-      if (e.button !== 0) return;
-      if (onDown) onDown();
-    });
-    el.addEventListener('mouseup', e => {
-      e.stopPropagation();
-      if (onUp) onUp();
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    el.addEventListener('lostpointercapture', up);
+
+    // Prevent phantom click/contextmenu on long-press mobile buttons
+    el.addEventListener('click', e => e.stopPropagation());
+    el.addEventListener('contextmenu', e => e.preventDefault());
+
+    this.buttonCleanup.push(() => {
+      activePointerId = null;
+      el.classList.remove('pressed');
     });
   }
 
@@ -181,13 +187,19 @@ export class MobileControls {
 
     this._bindAction('mob-blast-btn', {
       onDown: () => {
-        if (this.game.state === 'playing' && this.game.player?.alive) {
-          this.game._beginCharge('heavy');
+        const g = this.game;
+        if (g.state !== 'playing' || !g.player?.alive) return;
+        // Multi-button friendly: if FIRE is already charging, launch instant BLAST without breaking FIRE charge!
+        if (g.chargeState.active && g.chargeState.type === 'primary') {
+          g._tryHeavy(g.player, null, 0);
+        } else {
+          g._beginCharge('heavy');
         }
       },
       onUp: () => {
-        if (this.game.state === 'playing' && this.game.chargeState.active && this.game.chargeState.type === 'heavy') {
-          this.game._releaseCharge();
+        const g = this.game;
+        if (g.state === 'playing' && g.chargeState.active && g.chargeState.type === 'heavy') {
+          g._releaseCharge();
         }
       }
     });
@@ -251,9 +263,10 @@ export class MobileControls {
     this.moveY = 0;
     this.flyDown = false;
     this.jumpHeld = false;
-    this.joyTouchId = null;
-    this.lookTouchId = null;
-    if (this.joyKnob) this.joyKnob.style.transform = 'translate(0px, 0px)';
+    this.joyPointerId = null;
+    this.lookPointerId = null;
+    if (this.joyKnob) this.joyKnob.style.transform = 'translate3d(0px, 0px, 0)';
     this.joyBase?.classList.remove('active');
+    for (let i = 0; i < this.buttonCleanup.length; i++) this.buttonCleanup[i]();
   }
 }

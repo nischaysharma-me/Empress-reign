@@ -147,10 +147,19 @@ export class UIController {
           <span class="sig-cd"></span>
           <span class="sig-time"></span>
         `;
-        btn.addEventListener('click', e => {
+        // Instant zero-delay multi-touch response (never swallowed while moving/aiming)
+        btn.addEventListener('pointerdown', e => {
+          e.preventDefault();
           e.stopPropagation();
+          btn.classList.add('pressed');
+          try { navigator.vibrate?.(10); } catch {}
           this.onSignatureClick?.(idx);
         });
+        const release = () => btn.classList.remove('pressed');
+        btn.addEventListener('pointerup', release);
+        btn.addEventListener('pointercancel', release);
+        btn.addEventListener('pointerleave', release);
+        btn.addEventListener('click', e => e.stopPropagation());
         this.sigPowersEl.appendChild(btn);
         return {
           def: pw,
