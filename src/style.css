@@ -1056,6 +1056,42 @@ html, body {
 }
 
 /* Crosshair */
+/* Sky-Drop 5s Countdown Overlay (Battle Royale Only) */
+.drop-countdown {
+  position: fixed;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  text-align: center;
+  padding: 8px 20px;
+  border-radius: 99px;
+  background: rgba(7, 10, 18, 0.86);
+  border: 1.5px solid rgba(250, 204, 21, 0.72);
+  box-shadow: 0 0 24px rgba(250, 204, 21, 0.25);
+  pointer-events: none;
+}
+.drop-main {
+  font-family: 'Cinzel', serif;
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #fde047;
+}
+.drop-main span {
+  display: inline-block;
+  min-width: 18px;
+  font-size: 20px;
+  color: #fff;
+}
+.drop-sub {
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #94a3b8;
+}
+
 #crosshair {
   position: absolute;
   left: 50%;

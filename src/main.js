@@ -120,6 +120,10 @@ class BattleRoyaleGame {
     this.player = null;
     this.matchTime = 0;
     this.elapsed = 0;
+    this.dropTimer = 0;
+    this._lastDropSec = 0;
+    this._dropEl = document.getElementById('drop-countdown');
+    this._dropSecEl = document.getElementById('drop-sec');
     this.screenShake = 0;
     this._minimapAccum = 0;
 
@@ -603,6 +607,7 @@ class BattleRoyaleGame {
   }
 
   _beginCharge(type) {
+    if (this.dropTimer > 0) return;
     const p = this.player;
     if (!p || !p.alive) return;
     if (type === 'heavy' && p.cds.heavy > 0) return;
@@ -686,6 +691,9 @@ class BattleRoyaleGame {
       }
     }
     this.fighters = [];
+    this.dropTimer = 0;
+    this._lastDropSec = 0;
+    this._dropEl?.classList.add('hidden');
     this.ai.clear();
     this.physics.clearProps();
 
@@ -1042,6 +1050,7 @@ class BattleRoyaleGame {
   }
 
   _triggerSignatureByIndex(idx) {
+    if (this.dropTimer > 0) return;
     const p = this.player;
     if (this.state !== 'playing' || !p || !p.alive) return;
     const list = SIGNATURE_POWERS[p.id] || [];
@@ -1475,6 +1484,7 @@ class BattleRoyaleGame {
         const z = Math.sin(a) * spawnR;
         const safe = this.arena.resolveMovement(x, z, 1.2);
         const yaw = Math.atan2(safe.x, safe.z);
+        const dropY = slot.isPlayer ? 46 : (40 + Math.random() * 14);
         const f = this._createFighter(slot.id, {
           name: slot.name,
           isPlayer: slot.isPlayer,
@@ -1483,14 +1493,30 @@ class BattleRoyaleGame {
           isCreature: slot.isCreature,
           tint: slot.tint ?? null,
           x: safe.x,
+          y: dropY,
           z: safe.z,
-          yaw
+          yaw,
+          skyDropping: true
         });
         if (slot.isPlayer) {
           this.player = f;
           this.camYaw = yaw;
+          this.camPitch = 0.34;
+          // Snap chase camera high behind player so the whole Citadel & dropping rivals are visible immediately!
+          this.camera.position.set(
+            safe.x + Math.sin(yaw) * 9.5,
+            dropY + 4.8,
+            safe.z + Math.cos(yaw) * 9.5
+          );
+          this.camera.lookAt(0, 6, 0);
         }
       });
+      // Lock all firing & power controls for 5s so the player can survey the arena during the sky drop!
+      this.dropTimer = 5.0;
+      this._lastDropSec = 5;
+      if (this._dropSecEl) this._dropSecEl.textContent = '5';
+      this._dropEl?.classList.remove('hidden');
+      this.ui.showBanner('SKY DROP — 5 SECONDS TO LOOK AROUND!', 1800);
     }
 
     this.camPitch = 0.24;
@@ -1556,8 +1582,9 @@ class BattleRoyaleGame {
       hpFillMesh,
       hpFillMat,
       x: opts.x,
-      y: 0,
+      y: opts.y || 0,
       z: opts.z,
+      skyDropping: Boolean(opts.skyDropping),
       vx: 0,
       vy: 0,
       vz: 0,
@@ -1603,6 +1630,9 @@ class BattleRoyaleGame {
     };
     this.fighters.push(fighter);
     this.physics.addFighter(fighter);
+    if (fighter.y > 0.01) {
+      this.physics.setFighterPosition(fighter, fighter.x, fighter.y, fighter.z);
+    }
     if (!fighter.isPlayer) this.ai.register(fighter);
     return fighter;
   }
@@ -1617,6 +1647,7 @@ class BattleRoyaleGame {
   }
 
   _tryDash(f, customDir = null) {
+    if (this.dropTimer > 0) return;
     if (f.cds.dash > 0) return;
     f.cds.dash = f.cfg.dashCooldown;
     f.dashTimer = 0.22;
@@ -1647,6 +1678,7 @@ class BattleRoyaleGame {
   }
 
   _tryShield(f) {
+    if (this.dropTimer > 0) return;
     if (f.cds.shield > 0) return;
     f.cds.shield = f.cfg.shieldCd;
     f.shieldTimer = 3.5;
@@ -1761,6 +1793,7 @@ class BattleRoyaleGame {
   }
 
   _tryMultifire(f) {
+    if (this.dropTimer > 0) return;
     if (f.cds.multi > 0) return;
     f.cds.multi = f.cfg.multiCd;
     f.recoil = 1.4;
@@ -1787,6 +1820,7 @@ class BattleRoyaleGame {
   }
 
   _tryPrimary(f, targetDir = null) {
+    if (this.dropTimer > 0) return;
     if (f.cds.primary > 0) return;
     f.cds.primary = f.cfg.primaryCd;
     f.recoil = 1;
@@ -1810,6 +1844,7 @@ class BattleRoyaleGame {
   }
 
   _tryHeavy(f, targetDir = null, charge = 0) {
+    if (this.dropTimer > 0) return;
     if (f.cds.heavy > 0) return;
     f.cds.heavy = f.cfg.heavyCd;
     f.recoil = 1.6 + charge * 0.8;
@@ -1839,6 +1874,7 @@ class BattleRoyaleGame {
   }
 
   _tryUlt(f) {
+    if (this.dropTimer > 0) return;
     if (f.cds.ult > 0) return;
     f.cds.ult = f.cfg.ultCd;
     const isDoom = f.id === 'doom';
@@ -2111,8 +2147,8 @@ class BattleRoyaleGame {
     p.yaw = this.camYaw;
     this.arena.updateShadowFocus(p.x, p.z);
 
-    // Smart Auto-Fire: aims cleanly at visible forward targets when not charging manually
-    if (this.autoFire && !this.chargeState.active) {
+    // Smart Auto-Fire: aims cleanly at visible forward targets when weapons are unlocked
+    if (this.dropTimer <= 0 && this.autoFire && !this.chargeState.active) {
       const locked = this._findAutoShootDir(p, _v4);
       this.autoLockedTarget = locked;
       this.ui.setAutoFireUI(true, locked);
@@ -2248,7 +2284,8 @@ class BattleRoyaleGame {
           aimZ - f.z + (Math.random() - 0.5) * spread
         ).normalize();
 
-        // Standard attacks scaled by difficulty
+        // Standard attacks & superpowers stay locked during the 5s Battle Royale sky drop!
+        if (this.dropTimer <= 0) {
         if (dist < 48) {
           if (f.cds.primary <= 0 && Math.random() < (f.isRivalBoss ? diff.primaryChance * 1.15 : diff.primaryChance)) {
             this._tryPrimary(f, _v4);
@@ -2296,6 +2333,7 @@ class BattleRoyaleGame {
             }
           }
         }
+        } // end dropTimer unlock gate
       }
     }
   }
@@ -2403,7 +2441,9 @@ class BattleRoyaleGame {
 
       if (this.physics.ready) {
         let vy = this.physics.getFighterVelocityY(f);
-        if (f.flyTimer > 0) {
+        if (f.skyDropping) {
+          vy = -9.6; // Controlled cinematic sky-drop landing right around the 5s unlock!
+        } else if (f.flyTimer > 0) {
           // Royal Flight hovering control (Space / Jump = ascend, Ctrl / Down = descend)
           if (f.isPlayer && (this.keys['Space'] || this.mobile.jumpHeld)) vy = 9.5;
           else if (f.isPlayer && (this.keys['ControlLeft'] || this.keys['ControlRight'] || this.mobile.flyDown)) vy = -9.0;
@@ -2413,7 +2453,11 @@ class BattleRoyaleGame {
       } else {
         f.x += totalVx * dt;
         f.z += totalVz * dt;
-        f.vy -= 28 * dt;
+        if (f.skyDropping) {
+          f.vy = -9.6;
+        } else {
+          f.vy -= 28 * dt;
+        }
         f.y += f.vy * dt;
         if (f.y < 0) {
           f.y = 0;
@@ -2422,6 +2466,18 @@ class BattleRoyaleGame {
         const resolved = this.arena.resolveMovement(f.x, f.z, 0.9);
         f.x = resolved.x;
         f.z = resolved.z;
+      }
+
+      // Dramatic ground impact when a sky-dropping combatant touches down!
+      if (f.skyDropping && f.y <= 0.45) {
+        f.skyDropping = false;
+        f.landSquash = 0.22;
+        this.fx.shockwave({ x: f.x, y: 0.25, z: f.z }, f.cfg.accent, 6.2, 0.46);
+        this.fx.burst({ x: f.x, y: 0.2, z: f.z }, 0xcbd5e1, 10, 9, 0.36);
+        if (f.isPlayer) {
+          sound.land();
+          this.screenShake = Math.max(this.screenShake, 0.32);
+        }
       }
 
       // Track airborne -> grounded landing impact for squash & dust
@@ -2948,6 +3004,21 @@ class BattleRoyaleGame {
     const isPlaying = this.state === 'playing';
     if (isPlaying) {
       this.matchTime += dt;
+      // 5-second Battle Royale sky-drop weapon & power unlock countdown
+      if (this.dropTimer > 0) {
+        this.dropTimer = Math.max(0, this.dropTimer - dt);
+        const sec = Math.ceil(this.dropTimer);
+        if (sec !== this._lastDropSec && sec > 0) {
+          this._lastDropSec = sec;
+          if (this._dropSecEl) this._dropSecEl.textContent = String(sec);
+          sound.hit(false);
+        }
+        if (this.dropTimer <= 0) {
+          this._dropEl?.classList.add('hidden');
+          sound.pickup();
+          this.ui.showBanner('ARENA LIVE — WEAPONS & POWERS UNLOCKED!', 1600);
+        }
+      }
       // Adaptive dynamic resolution scaler keeps mobile controls smooth under heavy load
       if (QUALITY.adaptiveScale) {
         this._fpsAccum += dt;
