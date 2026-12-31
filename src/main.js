@@ -118,6 +118,8 @@ class BattleRoyaleGame {
     this._initProjectilePool();
 
     this.player = null;
+    this._camFollow = new THREE.Vector3();
+    this._camFollowReady = false;
     this.matchTime = 0;
     this.elapsed = 0;
     this.dropTimer = 0;
@@ -691,6 +693,7 @@ class BattleRoyaleGame {
       }
     }
     this.fighters = [];
+    this._camFollowReady = false;
     this.dropTimer = 0;
     this._lastDropSec = 0;
     this._dropEl?.classList.add('hidden');
@@ -1275,6 +1278,7 @@ class BattleRoyaleGame {
 
           // Snap camera ONLY when player Doom casts Swap
           if (isPlayer) {
+            this._camFollowReady = false;
             this.camYaw = lockYaw;
             this.camPitch = 0.18;
             const camDist = 8.4;
@@ -2467,6 +2471,22 @@ class BattleRoyaleGame {
         f.x = resolved.x;
         f.z = resolved.z;
       }
+    }
+
+    // Step Jolt Physics EVERY frame right after setting velocities (eliminates frame-skip judder!)
+    this.physics.step(dt);
+
+    // Update camera & view frustum AFTER physics so camera & meshes share THIS frame's exact coordinates!
+    this._updateCamera(dt);
+    this.camera.updateMatrixWorld();
+    _projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    _frustum.setFromProjectionMatrix(_projScreenMatrix);
+
+    for (let i = 0; i < this.fighters.length; i++) {
+      const f = this.fighters[i];
+      if (!f.alive) continue;
+      const grounded = f.y <= 0.25 && f.flyTimer <= 0;
+      const hiddenFromPlayer = !f.isPlayer && f.dimensionTimer > 0;
 
       // Dramatic ground impact when a sky-dropping combatant touches down!
       if (f.skyDropping && f.y <= 0.45) {
@@ -2559,14 +2579,18 @@ class BattleRoyaleGame {
         f.tiltZ += (targetTiltZ - f.tiltZ) * tiltBlend;
 
         // Footstep stride phase coupled to actual ground speed
+        // Rigged GLB heroes (Doom & Empress Reign) already have baked skeletal stride bob/sway in Walk/Run!
+        const hasRiggedClips = Boolean(f.inst.actions && f.inst.mixer);
         let strideBob = 0;
         let hipSwayTarget = 0;
         const isMovingGrounded = grounded && horizSpeed > 1.35;
         if (isMovingGrounded) {
           f.stepPhase += dt * (4.2 + speedNorm * 6.8);
           const s = Math.sin(f.stepPhase);
-          strideBob = Math.abs(s) * 0.068 * Math.min(1.1, speedNorm);
-          hipSwayTarget = Math.cos(f.stepPhase) * 0.065 * Math.min(1.1, speedNorm);
+          if (!hasRiggedClips) {
+            strideBob = Math.abs(s) * 0.068 * Math.min(1.1, speedNorm);
+            hipSwayTarget = Math.cos(f.stepPhase) * 0.065 * Math.min(1.1, speedNorm);
+          }
 
           // Trigger alternating left/right footstep dust & subtle thud at each footplant
           const sign = s >= 0 ? 1 : -1;
@@ -2577,9 +2601,11 @@ class BattleRoyaleGame {
             const fz = f.z - sinY * footSide;
             this.fx.burst({ x: fx, y: 0.08, z: fz }, 0xcbd5e1, f.isPlayer ? 4 : 2, 2.6 + speedNorm * 1.4, 0.22);
             if (f.isPlayer) sound.footstep(f.id === 'doom');
-            f.landSquash = Math.max(f.landSquash, 0.032 * Math.min(1.0, speedNorm));
+            if (!hasRiggedClips) {
+              f.landSquash = Math.max(f.landSquash, 0.032 * Math.min(1.0, speedNorm));
+            }
           }
-        } else {
+        } else if (!hasRiggedClips) {
           strideBob = (Math.sin(this.elapsed * 3.8 + f.x * 0.2) * 0.5 + 0.5) * 0.022;
         }
         f.hipSway += (hipSwayTarget - f.hipSway) * (1 - Math.exp(-12 * dt));
@@ -2966,7 +2992,19 @@ class BattleRoyaleGame {
     }
 
     if (!this.player) return;
-    _camTarget.set(this.player.x, this.player.y + 2.05, this.player.z);
+    const rawY = this.player.y + 2.05;
+    if (!this._camFollowReady || this._camFollow.distanceToSquared(_v1.set(this.player.x, rawY, this.player.z)) > 324) {
+      this._camFollow.set(this.player.x, rawY, this.player.z);
+      this._camFollowReady = true;
+    } else {
+      const xzBlend = 1 - Math.exp(-28 * dt);
+      const yBlend = 1 - Math.exp(-16 * dt);
+      this._camFollow.x += (this.player.x - this._camFollow.x) * xzBlend;
+      this._camFollow.z += (this.player.z - this._camFollow.z) * xzBlend;
+      this._camFollow.y += (rawY - this._camFollow.y) * yBlend;
+    }
+    _camTarget.copy(this._camFollow);
+
     const camDist = 8.4;
     const cosP = Math.cos(this.camPitch);
     const sinP = Math.sin(this.camPitch);
@@ -2978,6 +3016,7 @@ class BattleRoyaleGame {
       Math.cos(this.camYaw) * cosP * camDist
     ).addScaledVector(_camRight, 0.9);
 
+    // Compute BOTH camera position and lookAt from the SAME damped _camTarget -> ZERO relative oscillation while running!
     _camDesired.copy(_camTarget).add(_camOffset);
     if (this.screenShake > 0.001) {
       _camDesired.x += (Math.random() - 0.5) * this.screenShake;
@@ -2985,7 +3024,7 @@ class BattleRoyaleGame {
       this.screenShake = Math.max(0, this.screenShake - dt * 1.9);
     }
 
-    this.camera.position.lerp(_camDesired, Math.min(1, dt * 14));
+    this.camera.position.copy(_camDesired);
     _camFwd.set(-Math.sin(this.camYaw), -sinP * 0.45, -Math.cos(this.camYaw));
     _camLook.copy(_camTarget).addScaledVector(_camFwd, 12).addScaledVector(_camRight, 0.75);
     this.camera.lookAt(_camLook);
@@ -3044,15 +3083,8 @@ class BattleRoyaleGame {
     if (announcement && isPlaying) this.ui.showBanner(announcement, 2400);
 
     if (isPlaying) {
-      // Player input & camera ALWAYS run at full unthrottled 60+ Hz for buttery controls!
+      // 1. Player input & staggered Yuka AI compute desired velocities
       this._updatePlayer(dt);
-      this._updateCamera(dt);
-      // Compute camera view frustum once per frame before culling entities & fireballs
-      this.camera.updateMatrixWorld();
-      _projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
-      _frustum.setFromProjectionMatrix(_projScreenMatrix);
-
-      // Stagger Yuka AI steering according to QUALITY.aiHz (20 Hz LOW, 30 Hz MED, 60 Hz HIGH)
       const aiSkip = QUALITY.aiHz <= 20 ? 3 : (QUALITY.aiHz <= 30 ? 2 : 1);
       const aiDt = dt * aiSkip;
       for (let i = 0; i < this.fighters.length; i++) {
@@ -3061,16 +3093,8 @@ class BattleRoyaleGame {
           this._updateAI(f, aiDt);
         }
       }
+      // 2. Steps Jolt Physics every frame -> updates Camera & Frustum -> syncs Fighter meshes cleanly!
       const aliveCount = this._updateFighters(dt);
-
-      // Fixed-rate Jolt Physics step (30 Hz LOW, 45 Hz MED, 60 Hz HIGH)
-      const physStep = 1 / QUALITY.physicsHz;
-      this._physAccum += dt;
-      if (this._physAccum >= physStep) {
-        const stepDt = Math.min(0.05, this._physAccum);
-        this._physAccum = 0;
-        this.physics.step(stepDt);
-      }
 
       this.powers.update(dt, this.elapsed, this);
       if (this.practiceTargets.length > 0) this._updatePracticeTargets(dt);
@@ -3095,8 +3119,8 @@ class BattleRoyaleGame {
     }
 
     this.fx.update(dt);
-    // Throttle dynamic shadow map re-renders to every 2nd frame (~40-50% GPU speedup!)
-    if (QUALITY.shadowEnabled && (this._frameCounter % 2 === 0)) {
+    // Update shadow map every frame on MED/HIGH (no 30 Hz shadow strobing while running!), throttle only on LOW
+    if (QUALITY.shadowEnabled && (QUALITY.id !== 'low' || (this._frameCounter % 2 === 0))) {
       this.renderer.shadowMap.needsUpdate = true;
     }
     this.renderer.render(this.scene, this.camera);
