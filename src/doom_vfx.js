@@ -420,18 +420,16 @@ const DOOM_RECIPES = {
       pts.frustumCulled = false;
       group.add(pts);
 
-      const MatClass = QUALITY.enablePhysicalMat ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
-      const coreGeo = new THREE.SphereGeometry(1.05 * scale, 20, 16);
-      const coreMat = new MatClass({
+      const coreMat = new THREE.MeshStandardMaterial({
         color: 0x05020c,
         emissive: 0x27f584,
-        emissiveIntensity: 0.55,
-        metalness: 0.92,
-        roughness: 0.08,
-        ...(QUALITY.enablePhysicalMat ? { clearcoat: 1.0, iridescence: 1.0, iridescenceIOR: 1.6 } : {}),
+        emissiveIntensity: 0.65,
+        metalness: 0.9,
+        roughness: 0.12,
         transparent: true,
         opacity: 0.92
       });
+      const coreGeo = new THREE.SphereGeometry(1.05 * scale, 16, 12);
       const core = new THREE.Mesh(coreGeo, coreMat);
       core.position.y = 1.15 * scale;
       group.add(core);
@@ -580,18 +578,16 @@ const DOOM_RECIPES = {
       group.add(pts);
 
       // Iridescent PBR mirror-prism shards unfolding into another dimension
-      const MatClass = QUALITY.enablePhysicalMat ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
-      const shardGeo = new THREE.OctahedronGeometry(0.38 * scale, 0);
-      const shardMat = new MatClass({
+      const shardMat = new THREE.MeshStandardMaterial({
         color: 0xf5d0fe,
         emissive: 0xc026d3,
-        emissiveIntensity: 0.75,
-        metalness: 0.95,
-        roughness: 0.05,
-        ...(QUALITY.enablePhysicalMat ? { clearcoat: 1.0, iridescence: 1.0, iridescenceIOR: 1.8 } : {}),
+        emissiveIntensity: 0.9,
+        metalness: 0.92,
+        roughness: 0.08,
         transparent: true,
         opacity: 0.92
       });
+      const shardGeo = new THREE.OctahedronGeometry(0.38 * scale, 0);
       const shards = [];
       for (let s = 0; s < 6; s++) {
         const sm = new THREE.Mesh(shardGeo, shardMat);
@@ -646,18 +642,16 @@ const DOOM_RECIPES = {
       group.add(pts);
 
       // Shattering PBR mirror glass fragments flying outward
-      const MatClass = QUALITY.enablePhysicalMat ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
-      const fragGeo = new THREE.OctahedronGeometry(0.32 * scale, 0);
-      const fragMat = new MatClass({
+      const fragMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         emissive: 0xd946ef,
-        emissiveIntensity: 1.1,
-        metalness: 0.96,
-        roughness: 0.04,
-        ...(QUALITY.enablePhysicalMat ? { clearcoat: 1.0, iridescence: 1.0 } : {}),
+        emissiveIntensity: 1.2,
+        metalness: 0.92,
+        roughness: 0.08,
         transparent: true,
         opacity: 0.95
       });
+      const fragGeo = new THREE.OctahedronGeometry(0.32 * scale, 0);
       const frags = [];
       for (let k = 0; k < 8; k++) {
         const fm = new THREE.Mesh(fragGeo, fragMat);
@@ -749,6 +743,7 @@ export class DoomParticleVFX {
     this.cursors = new Map();
     this.active = [];
     this._prewarmed = false;
+    this._lastPlayAt = {};
     if (scene) this._initPools();
   }
 
@@ -814,6 +809,12 @@ export class DoomParticleVFX {
   play(key, x, y, z, scale = 1.0) {
     const list = this.pools.get(key);
     if (!list || !this.scene) return false;
+
+    // Throttle high-frequency bursts so rapid firing never piles up additive overdraw!
+    const minGap = key === 'doom_primary' ? 120 : (key === 'doom_heavy' ? 90 : 60);
+    const now = performance.now();
+    if (now - (this._lastPlayAt[key] || 0) < minGap) return false;
+    this._lastPlayAt[key] = now;
 
     const cur = this.cursors.get(key) || 0;
     const slot = list[cur];
