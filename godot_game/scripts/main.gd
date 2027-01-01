@@ -17,6 +17,7 @@ const VOID_DOME_SHADER := preload("res://shaders/void_dome.gdshader")
 const ShaderPrecompilerScript := preload("res://scripts/shader_precompiler.gd")
 const EntityPoolScript := preload("res://scripts/entity_pool.gd")
 const LODManagerScript := preload("res://scripts/lod_manager.gd")
+const FlowFieldScript := preload("res://scripts/flow_field.gd")
 
 var _pbr := PBRLibrary.new()
 var _sfx: SoundEngine
@@ -25,6 +26,7 @@ var _vfx: VFXManager
 var _ui: GameUI
 var _pool: Node
 var _lod: Node
+var _flow: Node
 var shaders_precompiled := false
 var precompiled_shader_count := 0
 
@@ -98,6 +100,11 @@ func _ready() -> void:
 	_lod.name = "LODManager"
 	add_child(_lod)
 	_lod.setup(get_viewport())
+
+	_flow = FlowFieldScript.new()
+	_flow.name = "SharedFlowField"
+	add_child(_flow)
+	_flow.bake_from_arena(_arena)
 
 	_ui = GameUI.new()
 	add_child(_ui)
@@ -190,6 +197,7 @@ func _connect_ui() -> void:
 	_ui.reroll_map_pressed.connect(func():
 		_sfx.ui_click()
 		var s := _arena.regenerate_wfc(0)
+		_flow.bake_from_arena(_arena)
 		_ui.set_map_seed(s)
 	)
 	_ui.toggle_sound_pressed.connect(func():
@@ -335,6 +343,7 @@ func _start_match() -> void:
 	_state = "playing"
 	_arena.reset_storm(_selected_mode)
 	_arena.spawn_loot(16 if _selected_mode != "practice" else 8)
+	_flow.force_invalidate()
 
 	var p_cfg := CharacterRoster.get_by_id(_selected_char)
 	_ui.show_hud(p_cfg)
@@ -470,12 +479,26 @@ func _physics_process(delta: float) -> void:
 			_sfx.elimination()
 
 	_update_player(dt)
+	_update_shared_flow_field(dt)
 	_update_fighters(dt)
 	_update_loot()
 	_update_voids(dt)
 	_update_clones_and_golems(dt)
 	_lod.update_entities(_cam.global_position, _fighters, _clones, _golems, dt)
 	_update_projectiles(dt)
+
+func _update_shared_flow_field(dt: float) -> void:
+	var goal := Vector3.ZERO
+	if not _player.is_empty() and bool(_player["alive"]) and float(_player["dim_timer"]) <= 0.0:
+		goal = _player["pos"]
+	else:
+		var sc: Vector2 = _arena.storm["center"]
+		goal = Vector3(sc.x, 0.0, sc.y)
+		for f in _fighters:
+			if f["alive"] and not _arena.is_outside_storm(f["pos"]):
+				goal = f["pos"]
+				break
+	_flow.update_goal(goal, _arena.storm if _selected_mode != "practice" else {}, dt)
 
 func _update_player(dt: float) -> void:
 	if _player.is_empty() or not _player["alive"]: return
@@ -665,24 +688,19 @@ func _update_ai(f: Dictionary, dt: float) -> void:
 	var dist := to_t.length()
 	var spd_mul := 0.72 if _difficulty == "EASY" else (1.06 if _difficulty == "HARD" else 0.90)
 	var spd: float = float((f["cfg"] as Dictionary)["move_speed"]) * spd_mul * 0.78
-	var desired := Vector3.ZERO
-	if _arena.is_outside_storm(f["pos"]):
-		var sc: Vector2 = _arena.storm["center"]
-		desired = (Vector3(sc.x, 0.0, sc.y) - Vector3(f["pos"].x, 0.0, f["pos"].z)).normalized()
-	elif dist > 0.01:
-		var dir := to_t / dist
-		var perp := Vector3(-dir.z, 0, dir.x) * float(f["ai_strafe"])
-		desired = (dir * (1.0 if dist > 20.0 else (-0.65 if dist < 9.5 else 0.0)) + perp * 0.85).normalized()
+	var out_storm := _selected_mode != "practice" and _arena.is_outside_storm(f["pos"])
+	var desired: Vector3 = _flow.compute_agent_move(f["pos"], target["pos"], out_storm, 9.5, 20.0, float(f["ai_strafe"]))
 
 	var v: Vector3 = f["vel"]
 	v.x = lerpf(v.x, desired.x * spd, minf(1.0, dt * 7.0))
 	v.z = lerpf(v.z, desired.z * spd, minf(1.0, dt * 7.0))
 	f["vel"] = v
+	var has_los: bool = _flow.has_grid_los(f["pos"], target["pos"])
+	var face_dir := desired if (not has_los and desired.length_squared() > 0.01) else (to_t / dist)
 	if dist > 0.01:
-		var dir := to_t / dist
-		f["yaw"] = lerp_angle(f["yaw"], atan2(-dir.x, -dir.z), minf(1.0, dt * 7.5))
+		f["yaw"] = lerp_angle(f["yaw"], atan2(-face_dir.x, -face_dir.z), minf(1.0, dt * 7.5))
 
-	if _drop_timer > 0.0: return
+	if _drop_timer > 0.0 or not has_los: return
 	var fire_p := 0.025 if _difficulty == "EASY" else (0.075 if _difficulty == "HARD" else 0.048)
 	if dist < 48.0 and float(f["primary_cd"]) <= 0.0 and randf() < fire_p:
 		_try_primary(f)
@@ -1112,14 +1130,15 @@ func _update_clones_and_golems(dt: float) -> void:
 				var dist := to_t.length()
 				if dist > 0.01:
 					var dir := to_t / dist
-					var perp := Vector3(-dir.z, 0, dir.x) * float(u["strafe"])
-					desired = (dir * (1.0 if dist > 16.0 else (-0.55 if dist < 8.5 else 0.0)) + perp * 0.85).normalized()
-					u["yaw"] = lerp_angle(float(u["yaw"]), atan2(-dir.x, -dir.z), minf(1.0, dt * 8.5))
+					var out_s := _selected_mode != "practice" and _arena.is_outside_storm(u["pos"])
+					desired = _flow.compute_agent_move(u["pos"], target["pos"], out_s, 8.5, 16.0, float(u["strafe"]))
+					var face_d := desired if (not _flow.has_grid_los(u["pos"], target["pos"]) and desired.length_squared() > 0.01) else dir
+					u["yaw"] = lerp_angle(float(u["yaw"]), atan2(-face_d.x, -face_d.z), minf(1.0, dt * 8.5))
 					look_pos = target["pos"] + Vector3(0.0, 1.9, 0.0)
 					has_t = true
 
 				# Active shooting with layered upper-body / procedural lunge attack animation!
-				if float(u["cd"]) <= 0.0 and dist < 48.0 and _drop_timer <= 0.0:
+				if float(u["cd"]) <= 0.0 and dist < 48.0 and _drop_timer <= 0.0 and _flow.has_grid_los(u["pos"], target["pos"]):
 					u["cd"] = 0.68 if is_clone else 1.15
 					_trigger_attack_anim(u, "primary")
 					var safe_u: Vector3 = (u["pos"] as Vector3) + Vector3(0, 1.45, 0)
@@ -1129,13 +1148,13 @@ func _update_clones_and_golems(dt: float) -> void:
 						muz = (u["rig"] as CharacterRigController).get_cast_hand_world(safe_u) + aim * 0.48
 					_spawn_projectile(muz, aim * (58.0 if is_clone else 50.0), 15.0 if is_clone else 14.0, 0.40, 0.0, u["accent"], u["owner"], safe_u, ub)
 			else:
-				# Orbit/escort owner when no enemy is visible!
+				# Orbit/escort owner around WFC obstacles using the Shared Flow Field!
 				var to_o: Vector3 = u["owner"]["pos"] - u["pos"]
 				to_o.y = 0.0
 				if to_o.length() > 7.0:
-					var dir := to_o.normalized()
-					desired = dir
-					u["yaw"] = lerp_angle(float(u["yaw"]), atan2(-dir.x, -dir.z), minf(1.0, dt * 6.5))
+					desired = _flow.compute_agent_move(u["pos"], u["owner"]["pos"], false, 4.5, 7.0, float(u["strafe"]))
+					if desired.length_squared() > 0.01:
+						u["yaw"] = lerp_angle(float(u["yaw"]), atan2(-desired.x, -desired.z), minf(1.0, dt * 6.5))
 
 			uv.x = lerpf(uv.x, desired.x * move_spd, minf(1.0, dt * 8.5))
 			uv.z = lerpf(uv.z, desired.z * move_spd, minf(1.0, dt * 8.5))

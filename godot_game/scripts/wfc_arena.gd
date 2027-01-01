@@ -37,7 +37,9 @@ const WFC_TILES := [
 
 var pbr: PBRLibrary
 var wfc_seed := 0
-var obstacles: Array[Vector3] = [] # x, z, radius (for minimap & AI steering)
+var obstacles: Array[Vector3] = [] # x, z, radius (for minimap & loot clearance)
+var nav_circles: Array[Vector3] = [] # exact circular collider obstacles (pillars, braziers, spires)
+var nav_boxes: Array[Vector4] = []   # exact axis-aligned wall boxes (min_x, min_z, max_x, max_z)
 var loot_items: Array[Dictionary] = []
 
 var storm := {
@@ -464,6 +466,8 @@ func regenerate_wfc(seed_val := 0) -> int:
 	for ch in _arch_root.get_children():
 		ch.queue_free()
 	obstacles.clear()
+	nav_circles.clear()
+	nav_boxes.clear()
 	_crystals.clear()
 	_braziers.clear()
 
@@ -602,6 +606,7 @@ func _add_pillar(x: float, z: float, h: float, is_doom: bool) -> void:
 	_crystals.append({"node": crys, "base_y": h + 2.2, "phase": (x + z) * 0.2})
 
 	obstacles.append(Vector3(x, z, 1.9))
+	nav_circles.append(Vector3(x, z, 1.65))
 
 func _add_brazier(x: float, z: float, is_doom: bool) -> void:
 	var body := StaticBody3D.new()
@@ -659,6 +664,7 @@ func _add_brazier(x: float, z: float, is_doom: bool) -> void:
 
 	_braziers.append({"flame": flame, "phase": randf() * 10.0})
 	obstacles.append(Vector3(x, z, 1.15))
+	nav_circles.append(Vector3(x, z, 1.05))
 
 func _add_spire(x: float, z: float, h: float, is_doom: bool) -> void:
 	var body := StaticBody3D.new()
@@ -698,6 +704,7 @@ func _add_spire(x: float, z: float, h: float, is_doom: bool) -> void:
 	body.add_child(crys)
 	_crystals.append({"node": crys, "base_y": h + 2.3, "phase": x + z})
 	obstacles.append(Vector3(x, z, 2.8))
+	nav_circles.append(Vector3(x, z, 2.55))
 
 func _add_wall(x: float, z: float, length: float, is_ns: bool, h := 4.6) -> void:
 	var w := 2.4 if is_ns else length
@@ -734,6 +741,7 @@ func _add_wall(x: float, z: float, length: float, is_ns: bool, h := 4.6) -> void
 	cap.visibility_range_end_margin = 6.0
 	body.add_child(cap)
 	obstacles.append(Vector3(x, z, maxf(w, d) * 0.42))
+	nav_boxes.append(Vector4(x - w * 0.5, z - d * 0.5, x + w * 0.5, z + d * 0.5))
 
 func _add_arch(x: float, z: float, is_ns: bool, is_doom: bool) -> void:
 	var span := 10.5
