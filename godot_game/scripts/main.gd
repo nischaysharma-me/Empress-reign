@@ -84,32 +84,36 @@ func _build_environment() -> void:
 
 	# Cool moonlit key light with crisp shadows
 	var moon := DirectionalLight3D.new()
-	moon.position = Vector3(36, 72, 32)
-	moon.look_at(Vector3.ZERO, Vector3.UP)
 	moon.light_energy = 2.0
 	moon.light_color = Color(0.92, 0.96, 1.0)
 	moon.shadow_enabled = true
 	add_child(moon)
+	moon.look_at_from_position(Vector3(36, 72, 32), Vector3.ZERO, Vector3.UP)
 
 	# Emerald Latverian rim light (highlights Doom armor bevels)
 	var rim_doom := DirectionalLight3D.new()
-	rim_doom.position = Vector3(-48, 28, -40)
-	rim_doom.look_at(Vector3.ZERO, Vector3.UP)
 	rim_doom.light_energy = 0.85
 	rim_doom.light_color = Color(0.18, 0.96, 0.55)
 	add_child(rim_doom)
+	rim_doom.look_at_from_position(Vector3(-48, 28, -40), Vector3.ZERO, Vector3.UP)
 
 	# Astral violet fill rim (highlights Empress silk, brass & hair)
 	var rim_emp := DirectionalLight3D.new()
-	rim_emp.position = Vector3(46, 22, -34)
-	rim_emp.look_at(Vector3.ZERO, Vector3.UP)
 	rim_emp.light_energy = 0.65
 	rim_emp.light_color = Color(0.76, 0.45, 1.0)
 	add_child(rim_emp)
+	rim_emp.look_at_from_position(Vector3(46, 22, -34), Vector3.ZERO, Vector3.UP)
 
 func _build_arena() -> void:
-	# Carved obsidian / Latverian citadel stone PBR floor
+	# Carved obsidian / Latverian citadel stone PBR floor + real Jolt StaticBody3D collider
 	var ground_mat := _pbr.build_arena_stone_material(Vector3(18, 18, 1))
+	var ground_body := StaticBody3D.new()
+	ground_body.name = "ArenaGround"
+	ground_body.collision_layer = 1
+	ground_body.collision_mask = 0
+	ground_body.position.y = -2.0
+	add_child(ground_body)
+
 	var ground := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = ARENA_RADIUS + 4.0
@@ -118,8 +122,32 @@ func _build_arena() -> void:
 	cyl.radial_segments = 64
 	ground.mesh = cyl
 	ground.material_override = ground_mat
-	ground.position.y = -2.0
-	add_child(ground)
+	ground_body.add_child(ground)
+
+	var ground_col := CollisionShape3D.new()
+	var ground_shape := CylinderShape3D.new()
+	ground_shape.radius = ARENA_RADIUS + 4.0
+	ground_shape.height = 4.0
+	ground_col.shape = ground_shape
+	ground_body.add_child(ground_col)
+
+	# Invisible physical arena boundary wall (24 angled box panels around ARENA_RADIUS)
+	var wall_body := StaticBody3D.new()
+	wall_body.name = "ArenaWall"
+	wall_body.collision_layer = 1
+	wall_body.collision_mask = 0
+	add_child(wall_body)
+	var segs := 24
+	var seg_len := (TAU * ARENA_RADIUS) / float(segs) + 1.2
+	var wall_shape := BoxShape3D.new()
+	wall_shape.size = Vector3(seg_len, 28.0, 2.0)
+	for s in range(segs):
+		var a := (float(s) / float(segs)) * TAU
+		var wc := CollisionShape3D.new()
+		wc.shape = wall_shape
+		wc.position = Vector3(cos(a) * (ARENA_RADIUS + 1.0), 14.0, sin(a) * (ARENA_RADIUS + 1.0))
+		wc.rotation.y = -a + PI * 0.5
+		wall_body.add_child(wc)
 
 	# Forged dark steel outer arena rim
 	var steel_mat := _pbr.build_forged_metal_material()
@@ -177,24 +205,37 @@ func _build_arena() -> void:
 		var r := 28.0 if i % 2 == 0 else 48.0
 		var px := cos(a) * r
 		var pz := sin(a) * r
+
+		var pbody := StaticBody3D.new()
+		pbody.collision_layer = 1
+		pbody.collision_mask = 0
+		pbody.position = Vector3(px, 7.0, pz)
+		add_child(pbody)
+
+		var pcol := CollisionShape3D.new()
+		var pshape := CylinderShape3D.new()
+		pshape.radius = 2.35
+		pshape.height = 14.0
+		pcol.shape = pshape
+		pbody.add_child(pcol)
+
 		var m := MeshInstance3D.new()
 		m.mesh = pmesh
 		m.material_override = pillar_mat
-		m.position = Vector3(px, 7.0, pz)
-		add_child(m)
+		pbody.add_child(m)
 
 		var band := MeshInstance3D.new()
 		band.mesh = band_mesh
 		band.material_override = steel_mat
-		band.position = Vector3(px, 11.2, pz)
-		add_child(band)
+		band.position = Vector3(0, 4.2, 0)
+		pbody.add_child(band)
 
 		var rune_col: StandardMaterial3D = emerald_rune if i % 2 == 0 else violet_rune
 		var orb := MeshInstance3D.new()
 		orb.mesh = brazier_mesh
 		orb.material_override = rune_col
-		orb.position = Vector3(px, 14.8, pz)
-		add_child(orb)
+		orb.position = Vector3(0, 7.8, 0)
+		pbody.add_child(orb)
 
 		_obstacles.append(Vector3(px, pz, 2.6))
 
@@ -437,10 +478,23 @@ func _clear_match() -> void:
 		_spark_mm.set_instance_transform(i, hidden)
 
 func _spawn_fighter(id: String, name_str: String, is_player: bool, pos: Vector3, yaw: float, sky_drop: bool) -> Dictionary:
-	var root := Node3D.new()
+	# Real Godot Jolt Physics CharacterBody3D + CapsuleShape3D
+	var root := CharacterBody3D.new()
 	root.position = pos
 	root.rotation.y = yaw
+	root.collision_layer = 2
+	root.collision_mask = 3 # collides with world (1) and other fighters/minions (2)
+	root.floor_snap_length = 0.35
+	root.floor_max_angle = deg_to_rad(50.0)
 	add_child(root)
+
+	var col := CollisionShape3D.new()
+	var cap_shape := CapsuleShape3D.new()
+	cap_shape.radius = 0.62
+	cap_shape.height = 2.40
+	col.shape = cap_shape
+	col.position.y = 1.20
+	root.add_child(col)
 
 	var path := DOOM_SCENE if id == "doom" else EMPRESS_SCENE
 	var res := load(path) as PackedScene
@@ -681,6 +735,12 @@ func _process(delta: float) -> void:
 		return
 
 	if _state != "playing": return
+	_update_camera(dt)
+	_update_hud()
+
+func _physics_process(delta: float) -> void:
+	if _state != "playing": return
+	var dt := minf(delta, 0.05)
 
 	# 5s sky-drop lock countdown
 	if _drop_timer > 0.0:
@@ -704,8 +764,6 @@ func _process(delta: float) -> void:
 	_update_clones_and_golems(dt)
 	_update_projectiles(dt)
 	_update_sparks(dt)
-	_update_camera(dt)
-	_update_hud()
 
 func _update_player(dt: float) -> void:
 	if _player.is_empty() or not _player.alive: return
@@ -721,8 +779,9 @@ func _update_player(dt: float) -> void:
 	var spd := 15.5 if _player.fly_timer > 0.0 else 12.8
 	_player.vel.x = lerp(_player.vel.x, move.x * spd, minf(1.0, dt * 11.0))
 	_player.vel.z = lerp(_player.vel.z, move.z * spd, minf(1.0, dt * 11.0))
-	if Input.is_key_pressed(KEY_SPACE) and _player.pos.y <= 0.1 and _player.fly_timer <= 0.0:
-		_player.vel.y = 10.5
+	var pbody: CharacterBody3D = _player.root
+	if Input.is_key_pressed(KEY_SPACE) and pbody.is_on_floor() and _player.fly_timer <= 0.0:
+		_player.vel.y = 11.2
 	elif _player.fly_timer > 0.0:
 		_player.vel.y = 8.0 if Input.is_key_pressed(KEY_SPACE) else (-8.0 if Input.is_key_pressed(KEY_CTRL) else (6.0 - _player.pos.y) * 2.5)
 	_player.yaw = _cam_yaw
@@ -754,22 +813,30 @@ func _update_fighters(dt: float) -> void:
 		if not f.is_player:
 			_update_ai(f, dt)
 
+		var body: CharacterBody3D = f.root
+		var grav: float = ProjectSettings.get_setting("physics/3d/default_gravity", 24.0)
 		if f.sky_dropping:
 			f.vel.y = -9.6
 		elif f.fly_timer <= 0.0:
-			f.vel.y -= 26.0 * dt
+			if not body.is_on_floor():
+				f.vel.y -= grav * dt
+			elif f.vel.y < 0.0:
+				f.vel.y = -0.25
 
-		f.pos += f.vel * dt
-		if f.pos.y <= 0.0:
-			f.pos.y = 0.0
+		# Apply any teleport/swap position updates cleanly before Jolt move_and_slide()
+		if body.global_position.distance_squared_to(f.pos) > 0.04:
+			body.global_position = f.pos
+		body.velocity = f.vel
+		body.move_and_slide()
+		f.pos = body.global_position
+		f.vel = body.velocity
+
+		if f.sky_dropping and body.is_on_floor():
+			f.sky_dropping = false
 			f.vel.y = 0.0
-			if f.sky_dropping:
-				f.sky_dropping = false
-				_spawn_burst(f.pos + Vector3(0, 0.2, 0), Color(0.75, 0.85, 1.0), 10)
-				if f.is_player: _shake = 0.25
+			_spawn_burst(f.pos + Vector3(0, 0.2, 0), Color(0.75, 0.85, 1.0), 10)
+			if f.is_player: _shake = 0.25
 
-		f.pos = _resolve_arena(f.pos, 1.0)
-		f.root.position = f.pos
 		f.root.rotation.y = f.yaw
 		f.root.visible = f.is_player or f.dim_timer <= 0.0
 		f.shield_mesh.visible = f.root.visible and (f.shield_timer > 0.0 or f.inf_shield_timer > 0.0)
@@ -967,6 +1034,21 @@ func _inside_enemy_void(f: Dictionary) -> bool:
 	return false
 
 func _spawn_minion(pool: Array[Dictionary], owner: Dictionary, col: Color, sc: float) -> void:
+	var body := CharacterBody3D.new()
+	body.collision_layer = 2
+	body.collision_mask = 3
+	var p: Vector3 = owner.pos + Vector3(randf_range(-3.5, 3.5), 0.1, randf_range(-3.5, 3.5))
+	body.position = p
+	add_child(body)
+
+	var mcol := CollisionShape3D.new()
+	var mcap := CapsuleShape3D.new()
+	mcap.radius = 0.55 * sc
+	mcap.height = 1.9 * sc
+	mcol.shape = mcap
+	mcol.position.y = 0.95 * sc
+	body.add_child(mcol)
+
 	var m := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = Vector3(0.95 * sc, 1.85 * sc, 0.7 * sc)
@@ -977,10 +1059,9 @@ func _spawn_minion(pool: Array[Dictionary], owner: Dictionary, col: Color, sc: f
 	mat.emission_energy_multiplier = 0.7
 	m.mesh = bm
 	m.material_override = mat
-	var p: Vector3 = owner.pos + Vector3(randf_range(-3.5, 3.5), 0.9 * sc, randf_range(-3.5, 3.5))
-	m.position = p
-	add_child(m)
-	pool.append({"root": m, "owner": owner, "pos": p, "hp": 100.0, "life": 18.0, "cd": 0.6})
+	m.position.y = 0.95 * sc
+	body.add_child(m)
+	pool.append({"root": body, "owner": owner, "pos": p, "vel": Vector3.ZERO, "hp": 100.0, "life": 18.0, "cd": 0.6})
 
 func _update_voids(dt: float) -> void:
 	for i in range(_voids.size() - 1, -1, -1):
@@ -997,6 +1078,7 @@ func _update_voids(dt: float) -> void:
 				v.owner.hp = minf(v.owner.max_hp, v.owner.hp + 12.0 * dt)
 
 func _update_clones_and_golems(dt: float) -> void:
+	var grav: float = ProjectSettings.get_setting("physics/3d/default_gravity", 24.0)
 	for pool in [_clones, _golems]:
 		for i in range(pool.size() - 1, -1, -1):
 			var u: Dictionary = pool[i]
@@ -1006,12 +1088,21 @@ func _update_clones_and_golems(dt: float) -> void:
 				u.root.queue_free()
 				pool.remove_at(i)
 				continue
+			var ub: CharacterBody3D = u.root
+			if not ub.is_on_floor():
+				u.vel.y -= grav * dt
+			else:
+				u.vel.y = -0.2
+			ub.velocity = u.vel
+			ub.move_and_slide()
+			u.pos = ub.global_position
+			u.vel = ub.velocity
 			for o in _fighters:
 				if o.alive and o != u.owner and o.dim_timer <= 0.0:
 					if u.cd <= 0.0 and u.pos.distance_to(o.pos) < 42.0:
 						u.cd = 1.25
-						var d: Vector3 = (o.pos + Vector3(0, 1.3, 0) - u.pos).normalized()
-						_spawn_projectile(u.pos + Vector3(0, 0.7, 0), d * 48.0, 14.0, 0.36, 0.0, Color(0.85, 0.45, 1.0), u.owner)
+						var d: Vector3 = (o.pos + Vector3(0, 1.3, 0) - (u.pos + Vector3(0, 1.1, 0))).normalized()
+						_spawn_projectile(u.pos + Vector3(0, 1.1, 0), d * 48.0, 14.0, 0.36, 0.0, Color(0.85, 0.45, 1.0), u.owner)
 					break
 
 func _spawn_projectile(pos: Vector3, vel: Vector3, dmg: float, radius: float, splash: float, col: Color, owner: Dictionary) -> void:
@@ -1031,24 +1122,39 @@ func _spawn_projectile(pos: Vector3, vel: Vector3, dmg: float, radius: float, sp
 
 func _update_projectiles(dt: float) -> void:
 	var hidden := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -100, 0))
+	var space := get_world_3d().direct_space_state
 	for i in range(MAX_PROJECTILES):
 		var p := _proj_data[i]
 		if not p.active: continue
 		p.life -= dt
-		p.pos += p.vel * dt
-		var hit: bool = p.life <= 0.0 or p.pos.y <= 0.0
-		if not hit:
-			for f in _fighters:
-				if not f.alive or f == p.owner or f.dim_timer > 0.0: continue
-				if f.pos.distance_to(Vector3(p.pos.x, f.pos.y, p.pos.z)) < 1.3 + p.radius and absf(p.pos.y - (f.pos.y + 1.2)) < 1.8:
-					_apply_damage(f, p.dmg, p.owner, false)
-					hit = true
-					break
+		var prev_pos: Vector3 = p.pos
+		var next_pos: Vector3 = prev_pos + p.vel * dt
+		var hit: bool = p.life <= 0.0
+		var hit_pos: Vector3 = next_pos
+
+		if not hit and space != null:
+			var query := PhysicsRayQueryParameters3D.create(prev_pos, next_pos)
+			query.collision_mask = 3
+			if p.owner != null and is_instance_valid(p.owner.root):
+				query.exclude = [(p.owner.root as CollisionObject3D).get_rid()]
+			var res := space.intersect_ray(query)
+			if not res.is_empty():
+				hit = true
+				hit_pos = res["position"]
+				var col_obj = res["collider"]
+				for f in _fighters:
+					if f.alive and f != p.owner and f.dim_timer <= 0.0 and f.root == col_obj:
+						_apply_damage(f, p.dmg, p.owner, false)
+						break
+
+		p.pos = hit_pos
 		if hit:
 			if p.splash > 0.0:
 				for f in _fighters:
 					if f.alive and f != p.owner and f.dim_timer <= 0.0 and f.pos.distance_to(p.pos) <= p.splash:
 						_apply_damage(f, p.dmg * 0.5, p.owner, false)
+						var push: Vector3 = (f.pos - p.pos).normalized()
+						f.vel += Vector3(push.x * 14.0, 5.5, push.z * 14.0)
 			_spawn_burst(p.pos, p.color, 10)
 			p.active = false
 			_proj_mm.set_instance_transform(i, hidden)
