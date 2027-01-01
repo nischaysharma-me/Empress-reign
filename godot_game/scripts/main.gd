@@ -14,12 +14,15 @@ const TARGET_CHAR_HEIGHT := 2.45
 
 const FORCEFIELD_SHADER := preload("res://shaders/forcefield.gdshader")
 const VOID_DOME_SHADER := preload("res://shaders/void_dome.gdshader")
+const ShaderPrecompilerScript := preload("res://scripts/shader_precompiler.gd")
 
 var _pbr := PBRLibrary.new()
 var _sfx: SoundEngine
 var _arena: WFCArena
 var _vfx: VFXManager
 var _ui: GameUI
+var shaders_precompiled := false
+var precompiled_shader_count := 0
 
 # Match state
 var _state := "title" # title | playing | ended
@@ -89,6 +92,15 @@ func _ready() -> void:
 	_connect_ui()
 	_show_title()
 
+	var precompiler := ShaderPrecompilerScript.new()
+	precompiler.name = "ShaderPrecompiler"
+	add_child(precompiler)
+	precompiler.precompile_completed.connect(func(total: int):
+		shaders_precompiled = true
+		precompiled_shader_count = total
+	)
+	precompiler.start(self, _cam, _pbr, _proj_mm)
+
 func _build_environment() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = _pbr.build_citadel_environment()
@@ -153,6 +165,7 @@ func _build_camera() -> void:
 	_cam.fov = 62.0
 	_cam.far = 360.0
 	add_child(_cam)
+	_cam.look_at_from_position(Vector3(0.0, 4.4, 11.5), Vector3(0.0, 1.5, 0.0), Vector3.UP)
 	_cam.current = true
 
 func _connect_ui() -> void:

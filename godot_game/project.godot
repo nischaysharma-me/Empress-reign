@@ -36,3 +36,12 @@ jolt_physics_3d/motion_queries/recovery_iterations=6
 
 renderer/rendering_method="mobile"
 textures/vram_compression/import_etc2_astc=true
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/effekseer/plugin.cfg")
+shader_compiler/shader_cache/enabled=true
+shader_compiler/shader_cache/compress=true
+shader_compiler/shader_cache/use_zstd_compression=true
+rendering_device/pipeline_cache/enable=true
+rendering_device/pipeline_cache/save_chunk_size_mb=4.0
