@@ -15,12 +15,14 @@ const TARGET_CHAR_HEIGHT := 2.45
 const FORCEFIELD_SHADER := preload("res://shaders/forcefield.gdshader")
 const VOID_DOME_SHADER := preload("res://shaders/void_dome.gdshader")
 const ShaderPrecompilerScript := preload("res://scripts/shader_precompiler.gd")
+const EntityPoolScript := preload("res://scripts/entity_pool.gd")
 
 var _pbr := PBRLibrary.new()
 var _sfx: SoundEngine
 var _arena: WFCArena
 var _vfx: VFXManager
 var _ui: GameUI
+var _pool: Node
 var shaders_precompiled := false
 var precompiled_shader_count := 0
 
@@ -84,6 +86,11 @@ func _ready() -> void:
 	_showcase_root = Node3D.new()
 	_showcase_root.name = "TitleShowcase"
 	add_child(_showcase_root)
+
+	_pool = EntityPoolScript.new()
+	_pool.name = "EntityPool"
+	add_child(_pool)
+	_pool.setup(self, _showcase_root, _pbr)
 
 	_ui = GameUI.new()
 	add_child(_ui)
@@ -219,25 +226,8 @@ func _set_paused(flag: bool) -> void:
 		_mouse_captured = true
 
 func _rebuild_showcase() -> void:
-	for ch in _showcase_root.get_children():
-		ch.queue_free()
 	var rival_id := "empress" if _selected_char != "empress" else "doom"
-	var pair := [[_selected_char, -2.1, 0.25], [rival_id, 2.1, -0.25]]
-	for spec in pair:
-		var cfg := CharacterRoster.get_by_id(spec[0])
-		var res := load(cfg["model_path"]) as PackedScene
-		if res == null: continue
-		var m := res.instantiate() as Node3D
-		m.rotation.y = spec[2]
-		m.position = Vector3(spec[1], 0.0, 0.0)
-		_showcase_root.add_child(m)
-		_normalize_model(m)
-		if cfg["id"] == "doom" or cfg["id"] == "empress":
-			_pbr.apply_character_pbr(m, cfg["id"], false)
-			var anim := _find_anim_player(m)
-			if anim != null:
-				_configure_animation_loops(anim)
-				if anim.has_animation("Idle"): anim.play("Idle")
+	_pool.show_showcase_pair(_selected_char, rival_id)
 
 func _show_title() -> void:
 	_paused = false
@@ -251,16 +241,16 @@ func _show_title() -> void:
 
 func _clear_match() -> void:
 	for f in _fighters:
-		if is_instance_valid(f["root"]): (f["root"] as Node).queue_free()
+		_pool.release_fighter(f)
 	_fighters.clear()
 	for c in _clones:
-		if is_instance_valid(c["root"]): (c["root"] as Node).queue_free()
+		_pool.release_minion(c)
 	_clones.clear()
 	for g in _golems:
-		if is_instance_valid(g["root"]): (g["root"] as Node).queue_free()
+		_pool.release_minion(g)
 	_golems.clear()
 	for v in _voids:
-		if is_instance_valid(v["root"]): (v["root"] as Node).queue_free()
+		_pool.release_void(v)
 	_voids.clear()
 	_player = {}
 	_drop_timer = 0.0
@@ -275,83 +265,17 @@ func _clear_match() -> void:
 		_proj_mm.set_instance_transform(i, hidden)
 
 func _spawn_fighter(id: String, is_player: bool, pos: Vector3, yaw: float, sky_drop: bool) -> Dictionary:
-	var cfg := CharacterRoster.get_by_id(id)
-	var body := CharacterBody3D.new()
-	body.position = pos
-	body.rotation.y = yaw
-	body.collision_layer = 2
-	body.collision_mask = 3
-	body.floor_snap_length = 0.35
-	body.floor_max_angle = deg_to_rad(52.0)
-	add_child(body)
-
-	var col := CollisionShape3D.new()
-	var cap := CapsuleShape3D.new()
-	cap.radius = 0.65
-	cap.height = 2.40
-	col.shape = cap
-	col.position.y = 1.20
-	body.add_child(col)
-
-	var res := load(cfg["model_path"]) as PackedScene
-	var model: Node3D
-	var anim: AnimationPlayer = null
-	var rig: CharacterRigController = null
-	if res != null:
-		model = res.instantiate() as Node3D
-		model.rotation.y = cfg["model_rot_y"]
-		body.add_child(model)
-		_normalize_model(model)
-		if id == "doom" or id == "empress":
-			_pbr.apply_character_pbr(model, id, false)
-			anim = _find_anim_player(model)
-			if anim != null:
-				_configure_animation_loops(anim)
-				if anim.has_animation("Idle"): anim.play("Idle", 0.0)
-			rig = CharacterRigController.new()
-			rig.name = "CharacterRig"
-			body.add_child(rig)
-			rig.setup(body, model, id)
-	else:
-		model = MeshInstance3D.new()
-		var cm := CapsuleMesh.new()
-		(model as MeshInstance3D).mesh = cm
-		model.position.y = 1.2
-		body.add_child(model)
-
+	var slot: Dictionary = _pool.acquire_fighter(id, pos, yaw)
+	var cfg: Dictionary = slot["cfg"]
 	var accent: Color = cfg["accent"]
-	# Ground aura ring
-	var aura := MeshInstance3D.new()
-	var ar := TorusMesh.new()
-	ar.inner_radius = 0.78; ar.outer_radius = 0.96; ar.rings = 32
-	var amat := StandardMaterial3D.new()
-	amat.albedo_color = accent
-	amat.emission_enabled = true
-	amat.emission = accent
-	amat.emission_energy_multiplier = 1.9
-	amat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	aura.mesh = ar
-	aura.material_override = amat
-	aura.position.y = 0.05
-	body.add_child(aura)
-
-	# Hexagonal Energy Forcefield dome
-	var sh_mesh := MeshInstance3D.new()
-	var sh_sph := SphereMesh.new()
-	sh_sph.radius = 1.82; sh_sph.height = 3.64; sh_sph.radial_segments = 24; sh_sph.rings = 16
-	var sh_mat := ShaderMaterial.new()
-	sh_mat.shader = FORCEFIELD_SHADER
-	sh_mat.set_shader_parameter("base_color", accent)
-	sh_mat.set_shader_parameter("rim_color", Color(1.0, 0.85, 0.40))
-	sh_mat.set_shader_parameter("overcharge", 0.0)
-	sh_mat.set_shader_parameter("opacity", 0.86)
-	sh_mesh.mesh = sh_sph
-	sh_mesh.material_override = sh_mat
-	sh_mesh.position.y = 1.25
-	sh_mesh.visible = false
-	body.add_child(sh_mesh)
+	var body: CharacterBody3D = slot["body"]
+	var model: Node3D = slot["model"]
+	var anim: AnimationPlayer = slot["anim"]
+	var rig: CharacterRigController = slot["rig"]
+	var sh_mesh: MeshInstance3D = slot["shield_mesh"]
 
 	var f := {
+		"_pool_slot": slot,
 		"id": id,
 		"name": cfg["name"],
 		"cfg": cfg,
@@ -359,8 +283,8 @@ func _spawn_fighter(id: String, is_player: bool, pos: Vector3, yaw: float, sky_d
 		"is_player": is_player,
 		"root": body,
 		"model": model,
-		"base_model_y": model.position.y,
-		"base_model_scale": model.scale,
+		"base_model_y": slot["base_model_y"],
+		"base_model_scale": slot["base_model_scale"],
 		"anim": anim,
 		"rig": rig,
 		"shield_mesh": sh_mesh,
@@ -382,7 +306,7 @@ func _spawn_fighter(id: String, is_player: bool, pos: Vector3, yaw: float, sky_d
 		"heavy_cd": 0.0,
 		"ult_cd": 0.0,
 		"sig_cds": [0.0, 0.0, 0.0, 0.0, 0.0],
-		"sig_max_cds": [20.0, 8.0, 5.0, 18.0, 18.0] if id == "doom" else ([9.0, 8.0, 6.0, 14.0, 16.0] if id == "iron_man" else [12.0, 10.0, 16.0, 5.5, 18.0]),
+		"sig_max_cds": [20.0, 8.0, 5.0, 18.0, 18.0] if id == "doom" else [12.0, 10.0, 16.0, 5.5, 18.0],
 		"anim_lock": 0.0,
 		"atk_kind": "",
 		"atk_t": 0.0,
@@ -1011,17 +935,8 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 				if f["is_player"]: _sfx.shield()
 
 func _spawn_void(owner: Dictionary, pos: Vector3, radius: float, life: float) -> void:
-	var m := MeshInstance3D.new()
-	var sph := SphereMesh.new()
-	sph.radius = radius; sph.height = radius * 2.0; sph.radial_segments = 32; sph.rings = 20
-	var mat := ShaderMaterial.new()
-	mat.shader = VOID_DOME_SHADER
-	mat.set_shader_parameter("fade", 1.0)
-	m.mesh = sph
-	m.material_override = mat
-	m.position = Vector3(pos.x, 0.0, pos.z)
-	add_child(m)
-	_voids.append({"root": m, "mat": mat, "owner": owner, "pos": pos, "radius": radius, "life": life})
+	var slot: Dictionary = _pool.acquire_void(pos, radius)
+	_voids.append({"_pool_slot": slot, "root": slot["root"], "mat": slot["mat"], "owner": owner, "pos": pos, "radius": radius, "life": life})
 
 func _inside_enemy_void(f: Dictionary) -> bool:
 	for v in _voids:
@@ -1030,12 +945,6 @@ func _inside_enemy_void(f: Dictionary) -> bool:
 	return false
 
 func _spawn_doom_clone(owner: Dictionary, flank_side := 1.0) -> void:
-	var body := CharacterBody3D.new()
-	# Disable collision while phasing out of Doom's armor so Jolt never bumps Doom!
-	body.collision_layer = 0
-	body.collision_mask = 0
-	body.floor_snap_length = 0.35
-
 	var yaw: float = owner["yaw"]
 	var right_vec := Vector3(cos(yaw), 0.0, -sin(yaw))
 	var fwd_vec := Vector3(-sin(yaw), 0.0, -cos(yaw))
@@ -1043,62 +952,14 @@ func _spawn_doom_clone(owner: Dictionary, flank_side := 1.0) -> void:
 	var target_pos: Vector3 = owner["pos"] + right_vec * (flank_side * 3.6) + fwd_vec * 0.9
 	target_pos.y = owner["pos"].y + 0.05
 
-	body.position = start_pos
-	body.rotation.y = yaw
-	body.scale = Vector3.ONE * 0.12
-	add_child(body)
-
-	var mcol := CollisionShape3D.new()
-	var mcap := CapsuleShape3D.new()
-	mcap.radius = 0.62
-	mcap.height = 2.40
-	mcol.shape = mcap
-	mcol.position.y = 1.20
-	body.add_child(mcol)
-
-	var cfg := CharacterRoster.get_by_id("doom")
-	var res := load(cfg["model_path"]) as PackedScene
-	var model: Node3D
-	var anim: AnimationPlayer = null
-	var rig: CharacterRigController = null
-	if res != null:
-		model = res.instantiate() as Node3D
-		model.rotation.y = cfg["model_rot_y"]
-		body.add_child(model)
-		_normalize_model(model)
-		# Apply emerald-tinted spectral PBR armor so clones are unmistakably real Doctor Doom!
-		_pbr.apply_character_pbr(model, "doom", true)
-		anim = _find_anim_player(model)
-		if anim != null:
-			_configure_animation_loops(anim)
-			if anim.has_animation("Idle"): anim.play("Idle", 0.0)
-		rig = CharacterRigController.new()
-		rig.name = "CloneRig"
-		body.add_child(rig)
-		rig.setup(body, model, "doom")
-	else:
-		model = MeshInstance3D.new()
-		(model as MeshInstance3D).mesh = CapsuleMesh.new()
-		model.position.y = 1.2
-		body.add_child(model)
-
-	# Emerald spectral ground ring so player tells clones apart cleanly
-	var aura := MeshInstance3D.new()
-	var ar := TorusMesh.new()
-	ar.inner_radius = 0.72; ar.outer_radius = 0.88; ar.rings = 28
-	var amat := StandardMaterial3D.new()
-	amat.albedo_color = Color(0.0, 1.0, 0.65, 0.75)
-	amat.emission_enabled = true; amat.emission = Color(0.0, 1.0, 0.65); amat.emission_energy_multiplier = 1.7
-	amat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	aura.mesh = ar; aura.material_override = amat; aura.position.y = 0.05
-	body.add_child(aura)
-
+	var slot: Dictionary = _pool.acquire_clone(start_pos, yaw, 0.12)
 	_clones.append({
+		"_pool_slot": slot,
 		"kind": "doom_clone",
-		"root": body,
-		"model": model,
-		"anim": anim,
-		"rig": rig,
+		"root": slot["body"],
+		"model": slot["model"],
+		"anim": slot["anim"],
+		"rig": slot["rig"],
 		"owner": owner,
 		"pos": start_pos,
 		"vel": Vector3.ZERO,
@@ -1111,18 +972,16 @@ func _spawn_doom_clone(owner: Dictionary, flank_side := 1.0) -> void:
 		"emerge_start": start_pos,
 		"emerge_target": target_pos,
 		"anim_lock": 0.0,
+		"atk_kind": "",
+		"atk_t": 0.0,
+		"atk_dur": 0.30,
+		"atk_side": 1.0,
 		"strafe": flank_side,
 		"ai_timer": randf_range(0.9, 2.0),
 		"accent": Color(0.15, 0.96, 0.52)
 	})
 
 func _spawn_stone_golem(owner: Dictionary, flank_side := 1.0) -> void:
-	var body := CharacterBody3D.new()
-	# Disable collision while emerging so Jolt never bumps Empress!
-	body.collision_layer = 0
-	body.collision_mask = 0
-	body.floor_snap_length = 0.35
-
 	var yaw: float = owner["yaw"]
 	var right_vec := Vector3(cos(yaw), 0.0, -sin(yaw))
 	var fwd_vec := Vector3(-sin(yaw), 0.0, -cos(yaw))
@@ -1130,37 +989,13 @@ func _spawn_stone_golem(owner: Dictionary, flank_side := 1.0) -> void:
 	var target_pos: Vector3 = owner["pos"] + right_vec * (flank_side * 3.9) + fwd_vec * 1.1
 	target_pos.y = owner["pos"].y + 0.05
 
-	body.position = start_pos
-	body.rotation.y = yaw
-	body.scale = Vector3.ONE * 0.14
-	add_child(body)
-
-	var mcol := CollisionShape3D.new()
-	var mcap := CapsuleShape3D.new()
-	mcap.radius = 0.72
-	mcap.height = 2.40
-	mcol.shape = mcap
-	mcol.position.y = 1.20
-	body.add_child(mcol)
-
-	var res := load("res://assets/models/magma_titan.glb") as PackedScene
-	var model: Node3D
-	if res != null:
-		model = res.instantiate() as Node3D
-		model.rotation.y = PI
-		body.add_child(model)
-		_normalize_model(model)
-	else:
-		model = MeshInstance3D.new()
-		(model as MeshInstance3D).mesh = BoxMesh.new()
-		model.position.y = 1.2
-		body.add_child(model)
-
+	var slot: Dictionary = _pool.acquire_golem(start_pos, yaw, 0.14)
 	_golems.append({
+		"_pool_slot": slot,
 		"kind": "golem",
-		"root": body,
-		"model": model,
-		"base_y": model.position.y,
+		"root": slot["body"],
+		"model": slot["model"],
+		"base_y": slot["base_y"],
 		"anim": null,
 		"rig": null,
 		"owner": owner,
@@ -1175,6 +1010,10 @@ func _spawn_stone_golem(owner: Dictionary, flank_side := 1.0) -> void:
 		"emerge_start": start_pos,
 		"emerge_target": target_pos,
 		"anim_lock": 0.0,
+		"atk_kind": "",
+		"atk_t": 0.0,
+		"atk_dur": 0.30,
+		"atk_side": 1.0,
 		"strafe": flank_side,
 		"ai_timer": randf_range(1.0, 2.2),
 		"accent": Color(0.78, 0.49, 1.0)
@@ -1185,7 +1024,8 @@ func _update_voids(dt: float) -> void:
 		var v: Dictionary = _voids[i]
 		v["life"] = float(v["life"]) - dt
 		if float(v["life"]) <= 0.0:
-			(v["root"] as Node).queue_free(); _voids.remove_at(i)
+			_pool.release_void(v)
+			_voids.remove_at(i)
 		else:
 			(v["mat"] as ShaderMaterial).set_shader_parameter("fade", clampf(float(v["life"]), 0.0, 1.0))
 			var o: Dictionary = v["owner"]
@@ -1206,7 +1046,7 @@ func _update_clones_and_golems(dt: float) -> void:
 
 			if float(u["hp"]) <= 0.0 or float(u["life"]) <= 0.0 or not u["owner"]["alive"]:
 				_vfx.burst(u["pos"] + Vector3(0, 1.2, 0), u["accent"], false)
-				(u["root"] as Node).queue_free()
+				_pool.release_minion(u)
 				pool.remove_at(i)
 				continue
 
@@ -1524,7 +1364,7 @@ func _apply_damage(victim: Dictionary, amount: float, attacker, from_storm: bool
 			_sfx.pickup()
 			return
 		victim["alive"] = false
-		(victim["root"] as Node3D).visible = false
+		_pool.park_fighter_corpse(victim)
 		_vfx.burst(victim["pos"] + Vector3(0, 1.2, 0), victim["accent"], true)
 		if attacker != null and attacker["is_player"]:
 			_kills += 1

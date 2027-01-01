@@ -9,6 +9,7 @@ extends Node3D
 const ARENA_RADIUS := 115.0
 const GRID_SIZE := 11
 const TILE_SIZE := 16.0
+const MAX_LOOT_POOL := 20
 
 const STORM_WALL_SHADER := preload("res://shaders/storm_wall.gdshader")
 
@@ -68,6 +69,9 @@ var _disc_empress: StandardMaterial3D
 var _crystals: Array[Dictionary] = []
 var _braziers: Array[Dictionary] = []
 var _shards: Array[Dictionary] = []
+var _loot_pool: Array[Dictionary] = []
+var _loot_core_mats: Dictionary = {}
+var _loot_ring_mats: Dictionary = {}
 var _storm_wall: MeshInstance3D
 var _storm_edge: MeshInstance3D
 var _next_ring: MeshInstance3D
@@ -105,6 +109,7 @@ func setup(pbr_lib: PBRLibrary) -> void:
 	_loot_root = Node3D.new()
 	_loot_root.name = "LootPickups"
 	add_child(_loot_root)
+	_init_loot_pool()
 
 	regenerate_wfc(0)
 	reset_storm("royale")
@@ -726,18 +731,64 @@ func _add_arch(x: float, z: float, is_ns: bool, is_doom: bool) -> void:
 	lintel.position = Vector3(x, h + 0.9, z)
 	_arch_root.add_child(lintel)
 
-# ---------- Loot Pickups ----------
+# ---------- Pooled Loot Pickups (Built Once, Reused Every Match!) ----------
 
-func spawn_loot(count := 16) -> void:
-	for ch in _loot_root.get_children():
-		ch.queue_free()
-	loot_items.clear()
+func _init_loot_pool() -> void:
 	var types := [
 		["heal", Color(0.153, 0.961, 0.518)],
 		["shield", Color(0.298, 0.788, 0.941)],
 		["power", Color(1.0, 0.820, 0.400)]
 	]
-	for i in range(count):
+	for t in types:
+		_loot_core_mats[t[0]] = _make_glow(t[1], 2.2)
+		_loot_ring_mats[t[0]] = _make_glow(t[1], 1.6)
+
+	var shared_sm := SphereMesh.new()
+	shared_sm.radius = 0.65
+	shared_sm.height = 1.3
+	shared_sm.radial_segments = 4
+	shared_sm.rings = 2
+
+	var shared_tm := TorusMesh.new()
+	shared_tm.inner_radius = 0.98
+	shared_tm.outer_radius = 1.12
+	shared_tm.rings = 24
+
+	for i in range(MAX_LOOT_POOL):
+		var g := Node3D.new()
+		g.name = "PooledLoot_%d" % i
+		g.visible = false
+		var core := MeshInstance3D.new()
+		core.mesh = shared_sm
+		g.add_child(core)
+		var ring := MeshInstance3D.new()
+		ring.mesh = shared_tm
+		g.add_child(ring)
+		_loot_root.add_child(g)
+		_loot_pool.append({
+			"node": g,
+			"core": core,
+			"ring": ring,
+			"type": "heal",
+			"color": Color.WHITE,
+			"pos": Vector3.ZERO,
+			"phase": 0.0,
+			"active": false
+		})
+
+func spawn_loot(count := 16) -> void:
+	loot_items.clear()
+	for slot in _loot_pool:
+		slot["active"] = false
+		(slot["node"] as Node3D).visible = false
+
+	var types := [
+		["heal", Color(0.153, 0.961, 0.518)],
+		["shield", Color(0.298, 0.788, 0.941)],
+		["power", Color(1.0, 0.820, 0.400)]
+	]
+	var limit := mini(count, _loot_pool.size())
+	for i in range(limit):
 		var t: Array = types[i % types.size()]
 		var pos := Vector3.ZERO
 		for _try in range(20):
@@ -752,23 +803,26 @@ func spawn_loot(count := 16) -> void:
 			if not blocked:
 				pos = Vector3(cx, 1.3, cz)
 				break
-		if pos == Vector3.ZERO: continue
-		var g := Node3D.new()
+		if pos == Vector3.ZERO:
+			continue
+		var slot: Dictionary = _loot_pool[i]
+		var kind := String(t[0])
+		var col: Color = t[1]
+		var g: Node3D = slot["node"]
+		var core: MeshInstance3D = slot["core"]
+		var ring: MeshInstance3D = slot["ring"]
 		g.position = pos
-		var core := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = 0.65; sm.height = 1.3; sm.radial_segments = 4; sm.rings = 2
-		core.mesh = sm
-		core.material_override = _make_glow(t[1], 2.2)
-		g.add_child(core)
-		var ring := MeshInstance3D.new()
-		var tm := TorusMesh.new()
-		tm.inner_radius = 0.98; tm.outer_radius = 1.12; tm.rings = 24
-		ring.mesh = tm
-		ring.material_override = _make_glow(t[1], 1.6)
-		g.add_child(ring)
-		_loot_root.add_child(g)
-		loot_items.append({"node": g, "ring": ring, "type": t[0], "color": t[1], "pos": pos, "phase": randf() * TAU, "active": true})
+		g.rotation = Vector3.ZERO
+		ring.rotation = Vector3.ZERO
+		core.material_override = _loot_core_mats[kind]
+		ring.material_override = _loot_ring_mats[kind]
+		g.visible = true
+		slot["type"] = kind
+		slot["color"] = col
+		slot["pos"] = pos
+		slot["phase"] = randf() * TAU
+		slot["active"] = true
+		loot_items.append(slot)
 
 # ---------- Storm & Ambient Animation ----------
 
