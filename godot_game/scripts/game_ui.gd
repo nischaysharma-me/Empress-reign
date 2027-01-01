@@ -1,0 +1,902 @@
+class_name GameUI
+extends CanvasLayer
+
+# Dark emerald/violet glassmorphism UI matching src/style.css:
+#  - Animated title screen overlay (mode pills, difficulty, WFC seed reroll, Mute, Library)
+#  - Character Library modal with LIVE rotating 3D SubViewport previews of ALL 8 characters!
+#  - In-game HUD: HP/Shield glass card, Alive/Storm pill, Sky-Drop 5s badge,
+#    live Radar Minimap, 5 Signature Power cooldown cards, Action pills, crosshair,
+#    damage/storm/Mirror-Dimension vignettes, floating damage numbers, & End screen!
+#  - Responsive Mobile Virtual Thumbstick + Touch Action Buttons (auto-shown on touchscreens)
+
+signal start_pressed
+signal character_selected(id: String)
+signal mode_selected(mode: String)
+signal difficulty_selected(diff: String)
+signal reroll_map_pressed
+signal toggle_sound_pressed
+signal toggle_autofire_pressed
+signal signature_pressed(idx: int)
+signal action_pressed(act: String)
+signal replay_pressed
+signal lobby_pressed
+
+const COL_BG := Color(0.03, 0.04, 0.07, 0.80)
+const COL_CARD := Color(0.05, 0.07, 0.13, 0.86)
+const COL_BORDER := Color(1.0, 1.0, 1.0, 0.16)
+const COL_DOOM := Color(0.153, 0.961, 0.518)
+const COL_EMPRESS := Color(0.780, 0.490, 1.0)
+const COL_GOLD := Color(1.0, 0.820, 0.400)
+const COL_SHIELD := Color(0.298, 0.788, 0.941)
+const COL_DANGER := Color(1.0, 0.302, 0.427)
+
+var root: Control
+var title_layer: Control
+var library_modal: Control
+var hud_layer: Control
+var end_modal: Control
+var touch_layer: Control
+
+# Dynamic HUD refs
+var _selected_char_lbl: Label
+var _map_seed_lbl: Label
+var _sound_btn: Button
+var _auto_btn: Button
+var _alive_lbl: Label
+var _kills_lbl: Label
+var _storm_lbl: Label
+var _player_name_lbl: Label
+var _hp_bar: ProgressBar
+var _sh_bar: ProgressBar
+var _hp_txt: Label
+var _sh_txt: Label
+var _drop_card: PanelContainer
+var _drop_lbl: Label
+var _banner_lbl: Label
+var _banner_timer := 0.0
+var _sig_btns: Array[Button] = []
+var _sig_bars: Array[ProgressBar] = []
+var _minimap: _RadarMinimap
+var _vignette_dmg: ColorRect
+var _vignette_storm: ColorRect
+var _vignette_dim: ColorRect
+var _hit_marker: Label
+var _hit_timer := 0.0
+var _end_title: Label
+var _end_sub: Label
+var _dmg_layer: Control
+var _dmg_nums: Array[Dictionary] = []
+var _lib_spinners: Array[Node3D] = []
+var _mode_btns: Dictionary = {}
+var _diff_btns: Dictionary = {}
+
+# Touch joystick state
+var touch_move := Vector2.ZERO
+var _joy_active := false
+var _joy_id := -1
+var _joy_center := Vector2.ZERO
+var _joy_knob: Control
+var _joy_base: Control
+
+var _pbr: PBRLibrary
+
+func setup(pbr_lib: PBRLibrary, selected_id: String, mode: String, diff: String, seed_val: int) -> void:
+	_pbr = pbr_lib
+	root = Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+
+	_build_vignettes()
+	_build_title(selected_id, mode, diff, seed_val)
+	_build_hud()
+	_build_touch_controls()
+	_build_library_modal()
+	_build_end_modal()
+	show_title()
+
+func _glass_box(bg := COL_BG, border := COL_BORDER, radius := 14, bw := 1) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(bw)
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 10
+	sb.content_margin_bottom = 10
+	sb.shadow_color = Color(0, 0, 0, 0.45)
+	sb.shadow_size = 10
+	return sb
+
+func _style_btn(btn: Button, accent := COL_DOOM, active := false, radius := 10) -> void:
+	var n := _glass_box(Color(accent.r, accent.g, accent.b, 0.24) if active else COL_CARD, accent if active else COL_BORDER, radius, 2 if active else 1)
+	var h := _glass_box(Color(accent.r, accent.g, accent.b, 0.34), accent, radius, 2)
+	var p := _glass_box(Color(accent.r, accent.g, accent.b, 0.48), Color.WHITE, radius, 2)
+	btn.add_theme_stylebox_override("normal", n)
+	btn.add_theme_stylebox_override("hover", h)
+	btn.add_theme_stylebox_override("pressed", p)
+	btn.add_theme_stylebox_override("focus", h)
+	btn.add_theme_color_override("font_color", Color.WHITE if active else Color(0.88, 0.92, 1.0))
+
+func _build_vignettes() -> void:
+	_vignette_dmg = ColorRect.new()
+	_vignette_dmg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_vignette_dmg.color = Color(1.0, 0.12, 0.22, 0.0)
+	_vignette_dmg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_vignette_dmg)
+
+	_vignette_storm = ColorRect.new()
+	_vignette_storm.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_vignette_storm.color = Color(0.65, 0.18, 1.0, 0.0)
+	_vignette_storm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_vignette_storm)
+
+	_vignette_dim = ColorRect.new()
+	_vignette_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_vignette_dim.color = Color(0.55, 0.18, 0.95, 0.0)
+	_vignette_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_vignette_dim)
+
+	_dmg_layer = Control.new()
+	_dmg_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_dmg_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_dmg_layer)
+
+func _build_title(selected_id: String, mode: String, diff: String, seed_val: int) -> void:
+	title_layer = Control.new()
+	title_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	title_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(title_layer)
+
+	# Top hero title over open 3D Citadel showcase
+	var top_box := VBoxContainer.new()
+	top_box.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top_box.offset_top = 24
+	top_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	top_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_layer.add_child(top_box)
+
+	var eye := Label.new()
+	eye.text = "LATVERIAN CITADEL  •  GODOT 4.8 JOLT EDITION"
+	eye.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	eye.add_theme_font_size_override("font_size", 14)
+	eye.add_theme_color_override("font_color", Color(0.78, 0.85, 0.98))
+	top_box.add_child(eye)
+
+	var hero_row := HBoxContainer.new()
+	hero_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	hero_row.add_theme_constant_override("separation", 18)
+	top_box.add_child(hero_row)
+
+	var td := Label.new()
+	td.text = "DOOM"
+	td.add_theme_font_size_override("font_size", 56)
+	td.add_theme_color_override("font_color", COL_DOOM)
+	td.add_theme_color_override("font_shadow_color", Color(0.0, 0.35, 0.16, 0.8))
+	td.add_theme_constant_override("shadow_offset_y", 4)
+	hero_row.add_child(td)
+
+	var tvs := Label.new()
+	tvs.text = "⚔"
+	tvs.add_theme_font_size_override("font_size", 38)
+	tvs.add_theme_color_override("font_color", COL_GOLD)
+	hero_row.add_child(tvs)
+
+	var te := Label.new()
+	te.text = "EMPRESS REIGN"
+	te.add_theme_font_size_override("font_size", 56)
+	te.add_theme_color_override("font_color", COL_EMPRESS)
+	te.add_theme_color_override("font_shadow_color", Color(0.24, 0.05, 0.40, 0.8))
+	te.add_theme_constant_override("shadow_offset_y", 4)
+	hero_row.add_child(te)
+
+	# Bottom glass command bar
+	var bottom := VBoxContainer.new()
+	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom.offset_bottom = -24
+	bottom.offset_top = -220
+	bottom.alignment = BoxContainer.ALIGNMENT_END
+	bottom.add_theme_constant_override("separation", 10)
+	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_layer.add_child(bottom)
+
+	_selected_char_lbl = Label.new()
+	var c := CharacterRoster.get_by_id(selected_id)
+	_selected_char_lbl.text = "CHAMPION: %s  •  %s" % [c["name"], c["badge"]]
+	_selected_char_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_selected_char_lbl.add_theme_font_size_override("font_size", 18)
+	_selected_char_lbl.add_theme_color_override("font_color", c["accent"])
+	bottom.add_child(_selected_char_lbl)
+
+	# Mode + Difficulty + Tools Row
+	var ctrl_row := HBoxContainer.new()
+	ctrl_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	ctrl_row.add_theme_constant_override("separation", 8)
+	bottom.add_child(ctrl_row)
+
+	for m in [["royale", "BATTLE ROYALE (8)"], ["duel", "1v1 DUEL"], ["practice", "PRACTICE"]]:
+		var mb := Button.new()
+		mb.text = m[1]
+		mb.custom_minimum_size = Vector2(142, 38)
+		var mv: String = m[0]
+		_style_btn(mb, COL_DOOM, mv == mode)
+		mb.pressed.connect(func():
+			mode_selected.emit(mv)
+			for k in _mode_btns: _style_btn(_mode_btns[k], COL_DOOM, k == mv)
+		)
+		_mode_btns[mv] = mb
+		ctrl_row.add_child(mb)
+
+	for d in [["EASY", "EASY"], ["MED", "MED"], ["HARD", "HARD"]]:
+		var db := Button.new()
+		db.text = d[1]
+		db.custom_minimum_size = Vector2(68, 38)
+		var dv: String = d[0]
+		_style_btn(db, COL_GOLD, dv == diff)
+		db.pressed.connect(func():
+			difficulty_selected.emit(dv)
+			for k in _diff_btns: _style_btn(_diff_btns[k], COL_GOLD, k == dv)
+		)
+		_diff_btns[dv] = db
+		ctrl_row.add_child(db)
+
+	var reroll := Button.new()
+	reroll.text = "NEW WFC MAP"
+	reroll.custom_minimum_size = Vector2(124, 38)
+	_style_btn(reroll, COL_EMPRESS, false)
+	reroll.pressed.connect(func(): reroll_map_pressed.emit())
+	ctrl_row.add_child(reroll)
+
+	_sound_btn = Button.new()
+	_sound_btn.text = "SFX: ON"
+	_sound_btn.custom_minimum_size = Vector2(86, 38)
+	_style_btn(_sound_btn, COL_SHIELD, true)
+	_sound_btn.pressed.connect(func(): toggle_sound_pressed.emit())
+	ctrl_row.add_child(_sound_btn)
+
+	# Primary CTAs Row
+	var cta_row := HBoxContainer.new()
+	cta_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	cta_row.add_theme_constant_override("separation", 14)
+	bottom.add_child(cta_row)
+
+	var lib_btn := Button.new()
+	lib_btn.text = "CHARACTER LIBRARY (8)"
+	lib_btn.custom_minimum_size = Vector2(226, 48)
+	lib_btn.add_theme_font_size_override("font_size", 16)
+	_style_btn(lib_btn, COL_EMPRESS, true, 12)
+	lib_btn.pressed.connect(func():
+		library_modal.visible = true
+		title_layer.visible = false
+	)
+	cta_row.add_child(lib_btn)
+
+	var play_btn := Button.new()
+	play_btn.text = "ENTER THE ARENA"
+	play_btn.custom_minimum_size = Vector2(246, 52)
+	play_btn.add_theme_font_size_override("font_size", 19)
+	_style_btn(play_btn, COL_DOOM, true, 12)
+	play_btn.pressed.connect(func(): start_pressed.emit())
+	cta_row.add_child(play_btn)
+
+	_map_seed_lbl = Label.new()
+	_map_seed_lbl.text = "WFC CITADEL SEED #%d  •  8 FIGHTERS READY" % seed_val
+	_map_seed_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_map_seed_lbl.add_theme_font_size_override("font_size", 12)
+	_map_seed_lbl.add_theme_color_override("font_color", Color(0.62, 0.69, 0.84))
+	bottom.add_child(_map_seed_lbl)
+
+func _build_library_modal() -> void:
+	library_modal = PanelContainer.new()
+	library_modal.set_anchors_preset(Control.PRESET_FULL_RECT)
+	library_modal.add_theme_stylebox_override("panel", _glass_box(Color(0.03, 0.04, 0.08, 0.94), COL_BORDER, 0, 0))
+	library_modal.visible = false
+	root.add_child(library_modal)
+
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 12)
+	library_modal.add_child(outer)
+
+	var hdr := HBoxContainer.new()
+	outer.add_child(hdr)
+	var htitle := Label.new()
+	htitle.text = "CHARACTER LIBRARY  —  SELECT YOUR CHAMPION (8)"
+	htitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	htitle.add_theme_font_size_override("font_size", 24)
+	htitle.add_theme_color_override("font_color", COL_GOLD)
+	hdr.add_child(htitle)
+
+	var close_btn := Button.new()
+	close_btn.text = "CLOSE"
+	close_btn.custom_minimum_size = Vector2(104, 38)
+	_style_btn(close_btn, COL_DANGER, true)
+	close_btn.pressed.connect(func():
+		library_modal.visible = false
+		title_layer.visible = true
+	)
+	hdr.add_child(close_btn)
+
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
+	outer.add_child(grid)
+
+	for cfg in CharacterRoster.get_all():
+		var card := PanelContainer.new()
+		var acc: Color = cfg["accent"]
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel", _glass_box(COL_CARD, Color(acc.r, acc.g, acc.b, 0.55), 14, 2))
+		grid.add_child(card)
+
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 5)
+		card.add_child(cv)
+
+		# Live 3D body preview inside SubViewport!
+		var svc := SubViewportContainer.new()
+		svc.stretch = true
+		svc.custom_minimum_size = Vector2(160, 140)
+		svc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		cv.add_child(svc)
+
+		var vp := SubViewport.new()
+		vp.own_world_3d = true
+		vp.transparent_bg = true
+		vp.size = Vector2i(240, 200)
+		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		svc.add_child(vp)
+
+		var l1 := DirectionalLight3D.new()
+		vp.add_child(l1)
+		l1.look_at_from_position(Vector3(3, 5, 4), Vector3.ZERO, Vector3.UP)
+		l1.light_energy = 2.0
+		var l2 := DirectionalLight3D.new()
+		vp.add_child(l2)
+		l2.look_at_from_position(Vector3(-3, 2, -3), Vector3.ZERO, Vector3.UP)
+		l2.light_color = acc
+		l2.light_energy = 1.4
+
+		var cam := Camera3D.new()
+		cam.fov = 38.0
+		vp.add_child(cam)
+		cam.look_at_from_position(Vector3(0.0, 1.45, 4.4), Vector3(0.0, 1.15, 0.0), Vector3.UP)
+
+		var pivot := Node3D.new()
+		vp.add_child(pivot)
+		var res := load(cfg["model_path"]) as PackedScene
+		if res != null:
+			var m := res.instantiate() as Node3D
+			m.rotation.y = PI
+			pivot.add_child(m)
+			var box := _aabb(m, Transform3D.IDENTITY)
+			if box.size.y > 0.01:
+				var sc := 2.25 / box.size.y
+				m.scale = Vector3.ONE * sc
+				var sb := _aabb(m, Transform3D(Basis.from_scale(Vector3.ONE * sc), Vector3.ZERO))
+				m.position.y = -sb.position.y
+			if cfg["id"] == "doom" or cfg["id"] == "empress":
+				_pbr.apply_character_pbr(m, cfg["id"], false)
+		_lib_spinners.append(pivot)
+
+		var nm := Label.new()
+		nm.text = cfg["name"]
+		nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		nm.add_theme_font_size_override("font_size", 16)
+		nm.add_theme_color_override("font_color", acc)
+		cv.add_child(nm)
+
+		var bg := Label.new()
+		bg.text = "%s  •  HP %d  SH %d  SPD %.1f" % [cfg["badge"], int(cfg["max_hp"]), int(cfg["max_shield"]), float(cfg["move_speed"])]
+		bg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		bg.add_theme_font_size_override("font_size", 11)
+		bg.add_theme_color_override("font_color", Color(0.75, 0.82, 0.94))
+		cv.add_child(bg)
+
+		var sel := Button.new()
+		sel.text = "SELECT"
+		sel.custom_minimum_size = Vector2(0, 32)
+		_style_btn(sel, acc, true, 8)
+		var cid: String = cfg["id"]
+		sel.pressed.connect(func():
+			character_selected.emit(cid)
+			set_selected_char(cid)
+			library_modal.visible = false
+			title_layer.visible = true
+		)
+		cv.add_child(sel)
+
+func _aabb(n: Node, xf: Transform3D) -> AABB:
+	var cur := xf
+	if n is Node3D: cur = xf * (n as Node3D).transform
+	var out := AABB()
+	var any := false
+	if n is MeshInstance3D and n.mesh != null:
+		out = cur * (n.mesh as Mesh).get_aabb()
+		any = true
+	for ch in n.get_children():
+		var cb := _aabb(ch, cur)
+		if cb.size.length_squared() > 0.0:
+			out = out.merge(cb) if any else cb
+			any = true
+	return out
+
+func _build_hud() -> void:
+	hud_layer = Control.new()
+	hud_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(hud_layer)
+
+	# Top-left vitals glass card
+	var vit_card := PanelContainer.new()
+	vit_card.position = Vector2(18, 16)
+	vit_card.custom_minimum_size = Vector2(268, 102)
+	vit_card.add_theme_stylebox_override("panel", _glass_box(COL_BG, COL_BORDER, 14, 1))
+	hud_layer.add_child(vit_card)
+
+	var vv := VBoxContainer.new()
+	vv.add_theme_constant_override("separation", 5)
+	vit_card.add_child(vv)
+
+	var top_r := HBoxContainer.new()
+	vv.add_child(top_r)
+	_player_name_lbl = Label.new()
+	_player_name_lbl.text = "DOCTOR DOOM"
+	_player_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_player_name_lbl.add_theme_font_size_override("font_size", 17)
+	_player_name_lbl.add_theme_color_override("font_color", COL_DOOM)
+	top_r.add_child(_player_name_lbl)
+
+	_kills_lbl = Label.new()
+	_kills_lbl.text = "KO: 0"
+	_kills_lbl.add_theme_font_size_override("font_size", 14)
+	_kills_lbl.add_theme_color_override("font_color", COL_GOLD)
+	top_r.add_child(_kills_lbl)
+
+	_hp_bar = _make_bar(COL_DOOM, 18)
+	vv.add_child(_hp_bar)
+	_hp_txt = Label.new()
+	_hp_txt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hp_txt.add_theme_font_size_override("font_size", 11)
+	_hp_bar.add_child(_hp_txt)
+	_hp_txt.set_anchors_preset(Control.PRESET_FULL_RECT)
+
+	_sh_bar = _make_bar(COL_SHIELD, 13)
+	vv.add_child(_sh_bar)
+	_sh_txt = Label.new()
+	_sh_txt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_sh_txt.add_theme_font_size_override("font_size", 10)
+	_sh_bar.add_child(_sh_txt)
+	_sh_txt.set_anchors_preset(Control.PRESET_FULL_RECT)
+
+	# Top-center status pill (Alive + Storm)
+	var top_c := PanelContainer.new()
+	top_c.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	top_c.position = Vector2(-152, 14)
+	top_c.custom_minimum_size = Vector2(304, 42)
+	top_c.add_theme_stylebox_override("panel", _glass_box(COL_BG, COL_BORDER, 20, 1))
+	hud_layer.add_child(top_c)
+
+	var tr := HBoxContainer.new()
+	tr.alignment = BoxContainer.ALIGNMENT_CENTER
+	tr.add_theme_constant_override("separation", 20)
+	top_c.add_child(tr)
+
+	_alive_lbl = Label.new()
+	_alive_lbl.text = "ALIVE: 8"
+	_alive_lbl.add_theme_font_size_override("font_size", 17)
+	_alive_lbl.add_theme_color_override("font_color", COL_DOOM)
+	tr.add_child(_alive_lbl)
+
+	_storm_lbl = Label.new()
+	_storm_lbl.text = "ZONE 1 • 22s"
+	_storm_lbl.add_theme_font_size_override("font_size", 15)
+	_storm_lbl.add_theme_color_override("font_color", COL_EMPRESS)
+	tr.add_child(_storm_lbl)
+
+	# Sky-drop 5s countdown card
+	_drop_card = PanelContainer.new()
+	_drop_card.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_drop_card.position = Vector2(-180, 68)
+	_drop_card.custom_minimum_size = Vector2(360, 56)
+	_drop_card.add_theme_stylebox_override("panel", _glass_box(Color(0.08, 0.04, 0.16, 0.88), COL_GOLD, 14, 2))
+	_drop_lbl = Label.new()
+	_drop_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_drop_lbl.add_theme_font_size_override("font_size", 16)
+	_drop_lbl.add_theme_color_override("font_color", COL_GOLD)
+	_drop_card.add_child(_drop_lbl)
+	_drop_card.visible = false
+	hud_layer.add_child(_drop_card)
+
+	# Event Banner
+	_banner_lbl = Label.new()
+	_banner_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_banner_lbl.position = Vector2(-280, 134)
+	_banner_lbl.custom_minimum_size = Vector2(560, 32)
+	_banner_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner_lbl.add_theme_font_size_override("font_size", 19)
+	_banner_lbl.add_theme_color_override("font_color", Color.WHITE)
+	_banner_lbl.add_theme_color_override("font_shadow_color", Color.BLACK)
+	_banner_lbl.add_theme_constant_override("shadow_offset_y", 2)
+	hud_layer.add_child(_banner_lbl)
+
+	# Top-right circular Radar Minimap
+	_minimap = _RadarMinimap.new()
+	_minimap.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_minimap.position = Vector2(-168, 16)
+	_minimap.custom_minimum_size = Vector2(150, 150)
+	_minimap.size = Vector2(150, 150)
+	hud_layer.add_child(_minimap)
+
+	# Center Crosshair + Hit-marker
+	var cross := Label.new()
+	cross.text = "+"
+	cross.set_anchors_preset(Control.PRESET_CENTER)
+	cross.position = Vector2(-10, -14)
+	cross.add_theme_font_size_override("font_size", 24)
+	cross.add_theme_color_override("font_color", Color(1, 1, 1, 0.72))
+	hud_layer.add_child(cross)
+
+	_hit_marker = Label.new()
+	_hit_marker.text = "✕"
+	_hit_marker.set_anchors_preset(Control.PRESET_CENTER)
+	_hit_marker.position = Vector2(-10, -14)
+	_hit_marker.add_theme_font_size_override("font_size", 26)
+	_hit_marker.add_theme_color_override("font_color", COL_GOLD)
+	_hit_marker.visible = false
+	hud_layer.add_child(_hit_marker)
+
+	# Bottom-center 5 Signature Power Cooldown Cards + Auto-Fire pill
+	var sig_bar := VBoxContainer.new()
+	sig_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	sig_bar.position = Vector2(-315, -96)
+	sig_bar.add_theme_constant_override("separation", 6)
+	sig_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_layer.add_child(sig_bar)
+
+	var sig_row := HBoxContainer.new()
+	sig_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	sig_row.add_theme_constant_override("separation", 8)
+	sig_bar.add_child(sig_row)
+
+	for i in range(5):
+		var col_v := VBoxContainer.new()
+		col_v.add_theme_constant_override("separation", 2)
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(114, 42)
+		b.add_theme_font_size_override("font_size", 13)
+		_style_btn(b, COL_DOOM, false, 10)
+		var idx := i
+		b.pressed.connect(func(): signature_pressed.emit(idx))
+		col_v.add_child(b)
+		var pb := _make_bar(COL_GOLD, 5)
+		pb.max_value = 1.0
+		pb.value = 0.0
+		col_v.add_child(pb)
+		sig_row.add_child(col_v)
+		_sig_btns.append(b)
+		_sig_bars.append(pb)
+
+	var hint_row := HBoxContainer.new()
+	hint_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	hint_row.add_theme_constant_override("separation", 10)
+	sig_bar.add_child(hint_row)
+
+	var hints := Label.new()
+	hints.text = "WASD MOVE • LMB FIRE • RMB/E BLAST • Q ULT • SHIFT DASH • SPACE JUMP • Z AUTO"
+	hints.add_theme_font_size_override("font_size", 11)
+	hints.add_theme_color_override("font_color", Color(0.75, 0.82, 0.94, 0.85))
+	hint_row.add_child(hints)
+
+	_auto_btn = Button.new()
+	_auto_btn.text = "AUTO: OFF"
+	_auto_btn.custom_minimum_size = Vector2(88, 24)
+	_auto_btn.add_theme_font_size_override("font_size", 11)
+	_style_btn(_auto_btn, COL_DOOM, false, 8)
+	_auto_btn.pressed.connect(func(): toggle_autofire_pressed.emit())
+	hint_row.add_child(_auto_btn)
+
+func _build_touch_controls() -> void:
+	touch_layer = Control.new()
+	touch_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	touch_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	touch_layer.visible = DisplayServer.is_touchscreen_available()
+	root.add_child(touch_layer)
+
+	_joy_base = Panel.new()
+	_joy_base.size = Vector2(128, 128)
+	_joy_base.position = Vector2(36, -180)
+	_joy_base.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_joy_base.position = Vector2(38, -168)
+	_joy_base.add_theme_stylebox_override("panel", _glass_box(Color(1, 1, 1, 0.08), Color(1, 1, 1, 0.25), 64, 2))
+	touch_layer.add_child(_joy_base)
+
+	_joy_knob = Panel.new()
+	_joy_knob.size = Vector2(54, 54)
+	_joy_knob.position = Vector2(37, 37)
+	_joy_knob.add_theme_stylebox_override("panel", _glass_box(Color(0.15, 0.96, 0.52, 0.45), COL_DOOM, 27, 2))
+	_joy_base.add_child(_joy_knob)
+
+	var btns := [
+		["FIRE", -104, -158, 78, COL_DOOM, "fire"],
+		["BLAST", -196, -122, 62, COL_GOLD, "heavy"],
+		["ULT", -188, -206, 60, COL_EMPRESS, "ult"],
+		["DASH", -108, -242, 56, COL_SHIELD, "dash"],
+		["JUMP", -94, -74, 54, Color.WHITE, "jump"]
+	]
+	for spec in btns:
+		var tb := Button.new()
+		tb.text = spec[0]
+		tb.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+		tb.position = Vector2(spec[1], spec[2])
+		tb.custom_minimum_size = Vector2(spec[3], spec[3])
+		_style_btn(tb, spec[4], true, spec[3] / 2)
+		var act: String = spec[5]
+		tb.pressed.connect(func(): action_pressed.emit(act))
+		touch_layer.add_child(tb)
+
+func _build_end_modal() -> void:
+	end_modal = PanelContainer.new()
+	end_modal.set_anchors_preset(Control.PRESET_CENTER)
+	end_modal.position = Vector2(-210, -110)
+	end_modal.custom_minimum_size = Vector2(420, 220)
+	end_modal.add_theme_stylebox_override("panel", _glass_box(COL_CARD, COL_GOLD, 18, 2))
+	end_modal.visible = false
+	root.add_child(end_modal)
+
+	var ev := VBoxContainer.new()
+	ev.alignment = BoxContainer.ALIGNMENT_CENTER
+	ev.add_theme_constant_override("separation", 14)
+	end_modal.add_child(ev)
+
+	_end_title = Label.new()
+	_end_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_end_title.add_theme_font_size_override("font_size", 32)
+	_end_title.add_theme_color_override("font_color", COL_GOLD)
+	ev.add_child(_end_title)
+
+	_end_sub = Label.new()
+	_end_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_end_sub.add_theme_font_size_override("font_size", 16)
+	_end_sub.add_theme_color_override("font_color", Color(0.84, 0.88, 0.98))
+	ev.add_child(_end_sub)
+
+	var br := HBoxContainer.new()
+	br.alignment = BoxContainer.ALIGNMENT_CENTER
+	br.add_theme_constant_override("separation", 12)
+	ev.add_child(br)
+
+	var rplay := Button.new()
+	rplay.text = "PLAY AGAIN"
+	rplay.custom_minimum_size = Vector2(146, 42)
+	_style_btn(rplay, COL_DOOM, true)
+	rplay.pressed.connect(func(): replay_pressed.emit())
+	br.add_child(rplay)
+
+	var lob := Button.new()
+	lob.text = "LOBBY"
+	lob.custom_minimum_size = Vector2(120, 42)
+	_style_btn(lob, COL_EMPRESS, false)
+	lob.pressed.connect(func(): lobby_pressed.emit())
+	br.add_child(lob)
+
+func _make_bar(col: Color, h: int) -> ProgressBar:
+	var pb := ProgressBar.new()
+	pb.show_percentage = false
+	pb.custom_minimum_size = Vector2(0, h)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.08, 0.11, 0.18, 0.9)
+	bg.set_corner_radius_all(h / 2)
+	var fg := StyleBoxFlat.new()
+	fg.bg_color = col
+	fg.set_corner_radius_all(h / 2)
+	pb.add_theme_stylebox_override("background", bg)
+	pb.add_theme_stylebox_override("fill", fg)
+	return pb
+
+# ---------- Public UI Updates ----------
+
+func show_title() -> void:
+	title_layer.visible = true
+	hud_layer.visible = false
+	end_modal.visible = false
+	library_modal.visible = false
+
+func show_hud(cfg: Dictionary) -> void:
+	title_layer.visible = false
+	hud_layer.visible = true
+	end_modal.visible = false
+	library_modal.visible = false
+	_player_name_lbl.text = cfg["name"]
+	_player_name_lbl.add_theme_color_override("font_color", cfg["accent"])
+	var names: Array = cfg["sig_names"]
+	for i in range(5):
+		_sig_btns[i].text = names[i]
+		_style_btn(_sig_btns[i], cfg["accent"], false, 10)
+
+func show_end(title_txt: String, sub_txt: String, win: bool) -> void:
+	end_modal.visible = true
+	hud_layer.visible = false
+	_end_title.text = title_txt
+	_end_title.add_theme_color_override("font_color", COL_DOOM if win else COL_DANGER)
+	_end_sub.text = sub_txt
+
+func set_selected_char(id: String) -> void:
+	var c := CharacterRoster.get_by_id(id)
+	_selected_char_lbl.text = "CHAMPION: %s  •  %s" % [c["name"], c["badge"]]
+	_selected_char_lbl.add_theme_color_override("font_color", c["accent"])
+
+func set_map_seed(seed_val: int) -> void:
+	_map_seed_lbl.text = "WFC CITADEL SEED #%d  •  8 FIGHTERS READY" % seed_val
+
+func set_sound_enabled(en: bool) -> void:
+	_sound_btn.text = "SFX: ON" if en else "SFX: OFF"
+	_style_btn(_sound_btn, COL_SHIELD, en)
+
+func set_autofire_enabled(en: bool) -> void:
+	_auto_btn.text = "AUTO: ON" if en else "AUTO: OFF"
+	_style_btn(_auto_btn, COL_DOOM, en, 8)
+
+func set_banner(txt: String, dur := 1.6) -> void:
+	_banner_lbl.text = txt
+	_banner_timer = dur
+
+func set_drop_countdown(sec: int, visible_flag: bool) -> void:
+	_drop_card.visible = visible_flag
+	if visible_flag:
+		_drop_lbl.text = "DROPPING IN %d\nLOOK AROUND  •  POWERS LOCKED" % max(1, sec)
+
+func flash_damage(amount := 0.42) -> void:
+	_vignette_dmg.color = Color(1.0, 0.12, 0.22, clampf(amount, 0.0, 0.55))
+
+func flash_hit(crit := false) -> void:
+	_hit_marker.visible = true
+	_hit_marker.add_theme_color_override("font_color", COL_GOLD if crit else Color.WHITE)
+	_hit_timer = 0.14
+
+func spawn_damage_number(screen_pos: Vector2, txt: String, col: Color, big := false) -> void:
+	var l := Label.new()
+	l.text = txt
+	l.position = screen_pos
+	l.add_theme_font_size_override("font_size", 26 if big else 19)
+	l.add_theme_color_override("font_color", col)
+	l.add_theme_color_override("font_shadow_color", Color.BLACK)
+	l.add_theme_constant_override("shadow_offset_y", 2)
+	_dmg_layer.add_child(l)
+	_dmg_nums.append({"lbl": l, "life": 0.72, "max_life": 0.72})
+
+func update_hud(player: Dictionary, alive_count: int, kills: int, arena: WFCArena, fighters: Array[Dictionary], dt: float) -> void:
+	if _banner_timer > 0.0:
+		_banner_timer -= dt
+		if _banner_timer <= 0.0: _banner_lbl.text = ""
+	if _hit_timer > 0.0:
+		_hit_timer -= dt
+		if _hit_timer <= 0.0: _hit_marker.visible = false
+
+	# Smoothly spin live 3D Character Library previews when open
+	if library_modal.visible:
+		for sp in _lib_spinners:
+			sp.rotation.y += dt * 0.65
+
+	# Decay vignettes
+	var dc := _vignette_dmg.color
+	_vignette_dmg.color = Color(dc.r, dc.g, dc.b, maxf(0.0, dc.a - dt * 1.4))
+
+	# Floating damage numbers
+	for i in range(_dmg_nums.size() - 1, -1, -1):
+		var d: Dictionary = _dmg_nums[i]
+		d["life"] = float(d["life"]) - dt
+		var lbl: Label = d["lbl"]
+		if float(d["life"]) <= 0.0:
+			lbl.queue_free()
+			_dmg_nums.remove_at(i)
+		else:
+			lbl.position.y -= dt * 52.0
+			lbl.modulate.a = float(d["life"]) / float(d["max_life"])
+
+	if not hud_layer.visible or player.is_empty(): return
+
+	_alive_lbl.text = "ALIVE: %d" % alive_count
+	_kills_lbl.text = "KO: %d" % kills
+	var s := arena.storm
+	_storm_lbl.text = "ZONE %d • %s" % [int(s["phase"]), "SHRINKING!" if s["state"] == "shrinking" else ("%ds" % int(ceil(float(s["timer"]))))]
+
+	_hp_bar.max_value = player["max_hp"]
+	_hp_bar.value = player["hp"]
+	_hp_txt.text = "%d / %d" % [int(ceil(player["hp"])), int(player["max_hp"])]
+
+	_sh_bar.max_value = player["max_shield"]
+	_sh_bar.value = player["shield"]
+	_sh_txt.text = "%d / %d" % [int(ceil(player["shield"])), int(player["max_shield"])]
+
+	var sig_cds: Array = player["sig_cds"]
+	var sig_max: Array = player["sig_max_cds"]
+	for i in range(5):
+		var cd: float = sig_cds[i]
+		var mx: float = maxf(0.1, float(sig_max[i]))
+		_sig_bars[i].value = clampf(cd / mx, 0.0, 1.0)
+		_sig_btns[i].modulate.a = 0.58 if cd > 0.05 else 1.0
+
+	var in_storm := arena.is_outside_storm(player["pos"])
+	_vignette_storm.color = Color(0.65, 0.18, 1.0, lerpf(_vignette_storm.color.a, 0.28 if in_storm else 0.0, dt * 6.0))
+	_vignette_dim.color = Color(0.55, 0.18, 0.95, lerpf(_vignette_dim.color.a, 0.28 if float(player["dim_timer"]) > 0.0 else 0.0, dt * 6.0))
+
+	_minimap.update_state(player, arena, fighters)
+
+func handle_touch_input(event: InputEvent) -> void:
+	if not touch_layer.visible: return
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.pressed and st.position.x < root.size.x * 0.45 and not _joy_active:
+			_joy_active = true
+			_joy_id = st.index
+			_joy_center = _joy_base.global_position + _joy_base.size * 0.5
+		elif not st.pressed and st.index == _joy_id:
+			_joy_active = false
+			_joy_id = -1
+			touch_move = Vector2.ZERO
+			_joy_knob.position = (_joy_base.size - _joy_knob.size) * 0.5
+	elif event is InputEventScreenDrag and _joy_active and (event as InputEventScreenDrag).index == _joy_id:
+		var d := ((event as InputEventScreenDrag).position - _joy_center)
+		var max_r := 44.0
+		if d.length() > max_r: d = d.normalized() * max_r
+		touch_move = d / max_r
+		_joy_knob.position = (_joy_base.size - _joy_knob.size) * 0.5 + d
+
+# ---------- Inner Circular Radar Minimap ----------
+
+class _RadarMinimap extends Control:
+	var _player: Dictionary = {}
+	var _arena: WFCArena
+	var _fighters: Array[Dictionary] = []
+
+	func update_state(p: Dictionary, a: WFCArena, fs: Array[Dictionary]) -> void:
+		_player = p
+		_arena = a
+		_fighters = fs
+		queue_redraw()
+
+	func _draw() -> void:
+		if _arena == null or _player.is_empty(): return
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.48
+		var sc := r / WFCArena.ARENA_RADIUS
+
+		# Dark glass radar disc + glowing border
+		draw_circle(c, r, Color(0.03, 0.05, 0.10, 0.84))
+		draw_arc(c, r, 0.0, TAU, 48, Color(0.15, 0.96, 0.52, 0.42), 2.0)
+
+		# Storm zone circle
+		var st_c: Vector2 = _arena.storm["center"]
+		var st_r: float = _arena.storm["radius"]
+		draw_arc(c + st_c * sc, st_r * sc, 0.0, TAU, 48, Color(0.76, 0.32, 1.0, 0.85), 2.0)
+		var nt_c: Vector2 = _arena.storm["target_center"]
+		var nt_r: float = _arena.storm["target_radius"]
+		draw_arc(c + nt_c * sc, nt_r * sc, 0.0, TAU, 40, Color(1, 1, 1, 0.40), 1.0)
+
+		# WFC obstacles
+		for ob in _arena.obstacles:
+			draw_circle(c + Vector2(ob.x, ob.y) * sc, maxf(1.5, ob.z * sc), Color(0.45, 0.55, 0.72, 0.45))
+
+		# Loot blips
+		for l in _arena.loot_items:
+			if not l["active"]: continue
+			var lp: Vector3 = l["pos"]
+			draw_circle(c + Vector2(lp.x, lp.z) * sc, 2.2, l["color"])
+
+		# Enemy fighters (respects Mirror Dimension stealth!)
+		for f in _fighters:
+			if not f["alive"] or f == _player or float(f["dim_timer"]) > 0.0: continue
+			var fp: Vector3 = f["pos"]
+			draw_circle(c + Vector2(fp.x, fp.z) * sc, 3.6, Color(1.0, 0.30, 0.43))
+
+		# Player dot + facing chevron
+		var pp: Vector3 = _player["pos"]
+		var p2 := c + Vector2(pp.x, pp.z) * sc
+		var yaw: float = _player["yaw"]
+		var fwd := Vector2(-sin(yaw), -cos(yaw))
+		draw_line(p2, p2 + fwd * 11.0, Color(0.15, 0.96, 0.52), 2.0)
+		draw_circle(p2, 4.4, Color(0.15, 0.96, 0.52))
