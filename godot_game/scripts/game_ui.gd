@@ -20,6 +20,9 @@ signal signature_pressed(idx: int)
 signal action_pressed(act: String)
 signal replay_pressed
 signal lobby_pressed
+signal pause_toggled
+signal resume_pressed
+signal quit_pressed
 
 const COL_BG := Color(0.03, 0.04, 0.07, 0.80)
 const COL_CARD := Color(0.05, 0.07, 0.13, 0.86)
@@ -34,6 +37,7 @@ var root: Control
 var title_layer: Control
 var library_modal: Control
 var hud_layer: Control
+var pause_modal: Control
 var end_modal: Control
 var touch_layer: Control
 
@@ -92,6 +96,7 @@ func setup(pbr_lib: PBRLibrary, selected_id: String, mode: String, diff: String,
 	_build_hud()
 	_build_touch_controls()
 	_build_library_modal()
+	_build_pause_modal()
 	_build_end_modal()
 	show_title()
 
@@ -279,6 +284,14 @@ func _build_title(selected_id: String, mode: String, diff: String, seed_val: int
 	_style_btn(play_btn, COL_DOOM, true, 12)
 	play_btn.pressed.connect(func(): start_pressed.emit())
 	cta_row.add_child(play_btn)
+
+	var exit_title_btn := Button.new()
+	exit_title_btn.text = "EXIT"
+	exit_title_btn.custom_minimum_size = Vector2(104, 48)
+	exit_title_btn.add_theme_font_size_override("font_size", 15)
+	_style_btn(exit_title_btn, COL_DANGER, false, 12)
+	exit_title_btn.pressed.connect(func(): quit_pressed.emit())
+	cta_row.add_child(exit_title_btn)
 
 	_map_seed_lbl = Label.new()
 	_map_seed_lbl.text = "WFC CITADEL SEED #%d  •  8 FIGHTERS READY" % seed_val
@@ -472,6 +485,28 @@ func _build_hud() -> void:
 	_sh_bar.add_child(_sh_txt)
 	_sh_txt.set_anchors_preset(Control.PRESET_FULL_RECT)
 
+	# Always-accessible Arena Return to Lobby / Exit button right beneath vitals card
+	var arena_btns := HBoxContainer.new()
+	arena_btns.position = Vector2(18, 126)
+	arena_btns.add_theme_constant_override("separation", 8)
+	hud_layer.add_child(arena_btns)
+
+	var menu_btn := Button.new()
+	menu_btn.text = "☰ MENU [ESC]"
+	menu_btn.custom_minimum_size = Vector2(132, 34)
+	menu_btn.add_theme_font_size_override("font_size", 12)
+	_style_btn(menu_btn, COL_GOLD, false, 9)
+	menu_btn.pressed.connect(func(): pause_toggled.emit())
+	arena_btns.add_child(menu_btn)
+
+	var lob_quick := Button.new()
+	lob_quick.text = "LOBBY"
+	lob_quick.custom_minimum_size = Vector2(82, 34)
+	lob_quick.add_theme_font_size_override("font_size", 12)
+	_style_btn(lob_quick, COL_DANGER, false, 9)
+	lob_quick.pressed.connect(func(): lobby_pressed.emit())
+	arena_btns.add_child(lob_quick)
+
 	# Top-center status pill (Alive + Storm)
 	var top_c := PanelContainer.new()
 	top_c.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -638,6 +673,60 @@ func _build_touch_controls() -> void:
 		tb.pressed.connect(func(): action_pressed.emit(act))
 		touch_layer.add_child(tb)
 
+func _build_pause_modal() -> void:
+	pause_modal = ColorRect.new()
+	pause_modal.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pause_modal.color = Color(0.02, 0.03, 0.06, 0.62)
+	pause_modal.visible = false
+	root.add_child(pause_modal)
+
+	var card := PanelContainer.new()
+	card.set_anchors_preset(Control.PRESET_CENTER)
+	card.position = Vector2(-190, -142)
+	card.custom_minimum_size = Vector2(380, 284)
+	card.add_theme_stylebox_override("panel", _glass_box(COL_CARD, COL_GOLD, 18, 2))
+	pause_modal.add_child(card)
+
+	var pv := VBoxContainer.new()
+	pv.alignment = BoxContainer.ALIGNMENT_CENTER
+	pv.add_theme_constant_override("separation", 12)
+	card.add_child(pv)
+
+	var ptitle := Label.new()
+	ptitle.text = "ARENA PAUSED"
+	ptitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ptitle.add_theme_font_size_override("font_size", 28)
+	ptitle.add_theme_color_override("font_color", COL_GOLD)
+	pv.add_child(ptitle)
+
+	var psub := Label.new()
+	psub.text = "PRESS [ESC] TO RESUME"
+	psub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	psub.add_theme_font_size_override("font_size", 12)
+	psub.add_theme_color_override("font_color", Color(0.72, 0.78, 0.92))
+	pv.add_child(psub)
+
+	var resume_btn := Button.new()
+	resume_btn.text = "RESUME MATCH  [ESC]"
+	resume_btn.custom_minimum_size = Vector2(260, 44)
+	_style_btn(resume_btn, COL_DOOM, true, 10)
+	resume_btn.pressed.connect(func(): resume_pressed.emit())
+	pv.add_child(resume_btn)
+
+	var back_btn := Button.new()
+	back_btn.text = "RETURN TO LOBBY"
+	back_btn.custom_minimum_size = Vector2(260, 44)
+	_style_btn(back_btn, COL_EMPRESS, true, 10)
+	back_btn.pressed.connect(func(): lobby_pressed.emit())
+	pv.add_child(back_btn)
+
+	var quit_btn := Button.new()
+	quit_btn.text = "EXIT GAME"
+	quit_btn.custom_minimum_size = Vector2(260, 42)
+	_style_btn(quit_btn, COL_DANGER, false, 10)
+	quit_btn.pressed.connect(func(): quit_pressed.emit())
+	pv.add_child(quit_btn)
+
 func _build_end_modal() -> void:
 	end_modal = PanelContainer.new()
 	end_modal.set_anchors_preset(Control.PRESET_CENTER)
@@ -678,10 +767,17 @@ func _build_end_modal() -> void:
 
 	var lob := Button.new()
 	lob.text = "LOBBY"
-	lob.custom_minimum_size = Vector2(120, 42)
+	lob.custom_minimum_size = Vector2(110, 42)
 	_style_btn(lob, COL_EMPRESS, false)
 	lob.pressed.connect(func(): lobby_pressed.emit())
 	br.add_child(lob)
+
+	var qbtn := Button.new()
+	qbtn.text = "EXIT"
+	qbtn.custom_minimum_size = Vector2(96, 42)
+	_style_btn(qbtn, COL_DANGER, false)
+	qbtn.pressed.connect(func(): quit_pressed.emit())
+	br.add_child(qbtn)
 
 func _make_bar(col: Color, h: int) -> ProgressBar:
 	var pb := ProgressBar.new()
@@ -702,12 +798,14 @@ func _make_bar(col: Color, h: int) -> ProgressBar:
 func show_title() -> void:
 	title_layer.visible = true
 	hud_layer.visible = false
+	pause_modal.visible = false
 	end_modal.visible = false
 	library_modal.visible = false
 
 func show_hud(cfg: Dictionary) -> void:
 	title_layer.visible = false
 	hud_layer.visible = true
+	pause_modal.visible = false
 	end_modal.visible = false
 	library_modal.visible = false
 	_player_name_lbl.text = cfg["name"]
@@ -717,8 +815,12 @@ func show_hud(cfg: Dictionary) -> void:
 		_sig_btns[i].text = names[i]
 		_style_btn(_sig_btns[i], cfg["accent"], false, 10)
 
+func set_paused(paused_flag: bool) -> void:
+	pause_modal.visible = paused_flag
+
 func show_end(title_txt: String, sub_txt: String, win: bool) -> void:
 	end_modal.visible = true
+	pause_modal.visible = false
 	hud_layer.visible = false
 	_end_title.text = title_txt
 	_end_title.add_theme_color_override("font_color", COL_DOOM if win else COL_DANGER)

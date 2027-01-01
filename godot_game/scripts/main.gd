@@ -23,6 +23,7 @@ var _ui: GameUI
 
 # Match state
 var _state := "title" # title | playing | ended
+var _paused := false
 var _selected_char := "doom"
 var _selected_mode := "royale" # royale | duel | practice
 var _difficulty := "MED" # EASY | MED | HARD
@@ -176,6 +177,21 @@ func _connect_ui() -> void:
 	)
 	_ui.replay_pressed.connect(func(): _sfx.ui_click(); _start_match())
 	_ui.lobby_pressed.connect(func(): _sfx.ui_click(); _show_title())
+	_ui.pause_toggled.connect(func(): _sfx.ui_click(); _set_paused(not _paused))
+	_ui.resume_pressed.connect(func(): _sfx.ui_click(); _set_paused(false))
+	_ui.quit_pressed.connect(func(): get_tree().quit())
+
+func _set_paused(flag: bool) -> void:
+	if _state != "playing":
+		return
+	_paused = flag
+	_ui.set_paused(_paused)
+	if _paused:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_mouse_captured = false
+	elif not DisplayServer.is_touchscreen_available():
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		_mouse_captured = true
 
 func _rebuild_showcase() -> void:
 	for ch in _showcase_root.get_children():
@@ -199,6 +215,7 @@ func _rebuild_showcase() -> void:
 				if anim.has_animation("Idle"): anim.play("Idle")
 
 func _show_title() -> void:
+	_paused = false
 	_clear_match()
 	_state = "title"
 	_showcase_root.visible = true
@@ -395,7 +412,22 @@ func _start_match() -> void:
 		_mouse_captured = true
 
 func _input(event: InputEvent) -> void:
-	if _state != "playing": return
+	# Global Escape handler: close Library, toggle Pause/Exit menu in any arena!
+	if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_ESCAPE:
+		if _state == "title" and _ui.library_modal.visible:
+			_ui.library_modal.visible = false
+			_ui.title_layer.visible = true
+			return
+		elif _state == "playing":
+			_sfx.ui_click()
+			_set_paused(not _paused)
+			return
+		elif _state == "ended":
+			_sfx.ui_click()
+			_show_title()
+			return
+
+	if _state != "playing" or _paused: return
 	_ui.handle_touch_input(event)
 	if event is InputEventMouseMotion and _mouse_captured:
 		_cam_yaw -= event.relative.x * 0.0032
@@ -420,9 +452,6 @@ func _input(event: InputEvent) -> void:
 			_try_heavy(_player)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
-			KEY_ESCAPE:
-				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-				_mouse_captured = false
 			KEY_1: _trigger_signature(0)
 			KEY_2: _trigger_signature(1)
 			KEY_3: _trigger_signature(2)
@@ -444,8 +473,9 @@ func _input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
-	_elapsed += dt
-	_arena.tick(dt, _selected_mode if _state == "playing" else "practice")
+	if not _paused:
+		_elapsed += dt
+		_arena.tick(dt, _selected_mode if _state == "playing" else "practice")
 
 	if _state == "title":
 		var a := _elapsed * 0.24
@@ -455,14 +485,15 @@ func _process(delta: float) -> void:
 		return
 
 	if _state == "playing":
-		_update_camera(dt)
+		if not _paused:
+			_update_camera(dt)
 		var alive := 0
 		for f in _fighters:
 			if f["alive"]: alive += 1
-		_ui.update_hud(_player, alive, _kills, _arena, _fighters, dt)
+		_ui.update_hud(_player, alive, _kills, _arena, _fighters, 0.0 if _paused else dt)
 
 func _physics_process(delta: float) -> void:
-	if _state != "playing": return
+	if _state != "playing" or _paused: return
 	var dt := minf(delta, 0.05)
 	_dash_cd = maxf(0.0, _dash_cd - dt)
 
