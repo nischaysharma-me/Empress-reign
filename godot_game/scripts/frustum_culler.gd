@@ -20,6 +20,7 @@ var _p_right := Plane()
 var _p_top := Plane()
 var _p_bottom := Plane()
 var _p_far := Plane()
+var _occlusion: Node = null
 
 # Per-frame telemetry counters
 var visible_entities := 0
@@ -30,6 +31,9 @@ var visible_props := 0
 var culled_props := 0
 var culled_vfx := 0
 
+func set_occlusion_culler(occ: Node) -> void:
+	_occlusion = occ
+
 func update_from_camera(cam: Camera3D) -> void:
 	visible_entities = 0
 	culled_entities = 0
@@ -38,6 +42,8 @@ func update_from_camera(cam: Camera3D) -> void:
 	visible_props = 0
 	culled_props = 0
 	culled_vfx = 0
+	if _occlusion != null:
+		_occlusion.update_from_camera(cam)
 
 	if cam == null or not cam.is_inside_tree():
 		_has_planes = false
@@ -59,7 +65,7 @@ func update_from_camera(cam: Camera3D) -> void:
 	_p_far = planes[1]
 	_has_planes = true
 
-func is_sphere_visible(center: Vector3, radius: float) -> bool:
+func is_sphere_in_frustum(center: Vector3, radius: float) -> bool:
 	if not _has_planes:
 		return true
 	if _p_near.distance_to(center) > radius:
@@ -76,10 +82,21 @@ func is_sphere_visible(center: Vector3, radius: float) -> bool:
 		return false
 	return true
 
+func is_sphere_visible(center: Vector3, radius: float, is_projectile := false) -> bool:
+	if not is_sphere_in_frustum(center, radius):
+		return false
+	if _occlusion != null and bool(_occlusion.is_sphere_occluded(center, radius, is_projectile)):
+		return false
+	return true
+
 func is_combatant_visible(pos: Vector3, is_player := false) -> bool:
 	if is_player or not _has_planes:
 		return true
-	# Keep nearby (< 13m) combatants active so close directional shadows never pop on rapid camera turns
-	if _cam_pos.distance_squared_to(pos) <= CLOSE_SHADOW_GUARD_SQ:
-		return true
-	return is_sphere_visible(Vector3(pos.x, pos.y + 1.3, pos.z), 2.5)
+	# 1. Frustum check (keeping < 13m perimeter un-culled by frustum for close behind-camera shadows)
+	var in_frustum := (_cam_pos.distance_squared_to(pos) <= CLOSE_SHADOW_GUARD_SQ) or is_sphere_in_frustum(Vector3(pos.x, pos.y + 1.3, pos.z), 2.5)
+	if not in_frustum:
+		return false
+	# 2. Wall Occlusion check: skip combatants completely hidden behind solid WFC walls/pillars/spires!
+	if _occlusion != null and bool(_occlusion.is_combatant_occluded(pos)):
+		return false
+	return true

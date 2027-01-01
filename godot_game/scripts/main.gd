@@ -20,6 +20,7 @@ const LODManagerScript := preload("res://scripts/lod_manager.gd")
 const FlowFieldScript := preload("res://scripts/flow_field.gd")
 const SpatialGridScript := preload("res://scripts/spatial_grid.gd")
 const FrustumCullerScript := preload("res://scripts/frustum_culler.gd")
+const OcclusionCullerScript := preload("res://scripts/occlusion_culler.gd")
 
 var _pbr := PBRLibrary.new()
 var _sfx: SoundEngine
@@ -31,6 +32,7 @@ var _lod: Node
 var _flow: Node
 var _grid: Node
 var _frustum: Node
+var _occlusion: Node
 var _nearby_buf: Array[Dictionary] = []
 var shaders_precompiled := false
 var precompiled_shader_count := 0
@@ -118,6 +120,13 @@ func _ready() -> void:
 	_frustum = FrustumCullerScript.new()
 	_frustum.name = "FrustumCuller"
 	add_child(_frustum)
+
+	_occlusion = OcclusionCullerScript.new()
+	_occlusion.name = "OcclusionCuller"
+	add_child(_occlusion)
+	_occlusion.setup_viewport(get_viewport())
+	_occlusion.bake_from_arena(_arena)
+	_frustum.set_occlusion_culler(_occlusion)
 
 	_ui = GameUI.new()
 	add_child(_ui)
@@ -212,6 +221,7 @@ func _connect_ui() -> void:
 		_sfx.ui_click()
 		var s := _arena.regenerate_wfc(0)
 		_flow.bake_from_arena(_arena)
+		_occlusion.bake_from_arena(_arena)
 		_ui.set_map_seed(s)
 	)
 	_ui.toggle_sound_pressed.connect(func():
@@ -1375,7 +1385,7 @@ func _update_projectiles(dt: float) -> void:
 			p["active"] = false
 		else:
 			var rad: float = p["radius"]
-			if bool(_frustum.is_sphere_visible(hit_pos, rad + 0.75)):
+			if bool(_frustum.is_sphere_visible(hit_pos, rad + 0.75, true)):
 				_proj_mm.set_instance_transform(vis_proj, Transform3D(Basis.from_scale(Vector3.ONE * (rad / 0.45)), hit_pos))
 				_proj_mm.set_instance_color(vis_proj, p["hdr_color"])
 				vis_proj += 1

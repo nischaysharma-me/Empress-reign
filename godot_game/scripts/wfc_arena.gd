@@ -41,6 +41,7 @@ var wfc_seed := 0
 var obstacles: Array[Vector3] = [] # x, z, radius (for minimap & loot clearance)
 var nav_circles: Array[Vector3] = [] # exact circular collider obstacles (pillars, braziers, spires)
 var nav_boxes: Array[Vector4] = []   # exact axis-aligned wall boxes (min_x, min_z, max_x, max_z)
+var occluder_aabbs: Array[AABB] = [] # inset 3D opaque wall/pillar/spire/lintel boxes for Occlusion Culling
 var loot_items: Array[Dictionary] = []
 
 var storm := {
@@ -474,6 +475,7 @@ func regenerate_wfc(seed_val := 0) -> int:
 	obstacles.clear()
 	nav_circles.clear()
 	nav_boxes.clear()
+	occluder_aabbs.clear()
 	_crystals.clear()
 	_braziers.clear()
 
@@ -615,6 +617,7 @@ func _add_pillar(x: float, z: float, h: float, is_doom: bool) -> void:
 
 	obstacles.append(Vector3(x, z, 1.9))
 	nav_circles.append(Vector3(x, z, 1.65))
+	_attach_box_occluder(body, Vector3(0.0, (h + 0.85) * 0.5, 0.0), Vector3(1.26, h + 0.85, 1.26), Vector3(x, 0.0, z))
 
 func _add_brazier(x: float, z: float, is_doom: bool) -> void:
 	var body := StaticBody3D.new()
@@ -713,6 +716,7 @@ func _add_spire(x: float, z: float, h: float, is_doom: bool) -> void:
 	_crystals.append({"node": crys, "base_y": h + 2.3, "phase": x + z})
 	obstacles.append(Vector3(x, z, 2.8))
 	nav_circles.append(Vector3(x, z, 2.55))
+	_attach_box_occluder(body, Vector3(0.0, h * 0.26, 0.0), Vector3(2.1, h * 0.52, 2.1), Vector3(x, 0.0, z))
 
 func _add_wall(x: float, z: float, length: float, is_ns: bool, h := 4.6) -> void:
 	var w := 2.4 if is_ns else length
@@ -750,6 +754,10 @@ func _add_wall(x: float, z: float, length: float, is_ns: bool, h := 4.6) -> void
 	body.add_child(cap)
 	obstacles.append(Vector3(x, z, maxf(w, d) * 0.42))
 	nav_boxes.append(Vector4(x - w * 0.5, z - d * 0.5, x + w * 0.5, z + d * 0.5))
+	var ow := maxf(0.4, w - 0.16)
+	var oh := maxf(0.4, h - 0.08)
+	var od := maxf(0.4, d - 0.16)
+	_attach_box_occluder(body, Vector3(0.0, oh * 0.5, 0.0), Vector3(ow, oh, od), Vector3(x, 0.0, z))
 
 func _add_arch(x: float, z: float, is_ns: bool, is_doom: bool) -> void:
 	var span := 10.5
@@ -758,11 +766,24 @@ func _add_arch(x: float, z: float, is_ns: bool, is_doom: bool) -> void:
 	_add_pillar(x + (span * 0.5 if is_ns else 0.0), z + (0.0 if is_ns else span * 0.5), h, is_doom)
 	var lintel := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(span + 2.4 if is_ns else 2.6, 1.5, 2.6 if is_ns else span + 2.4)
+	var lw := span + 2.4 if is_ns else 2.6
+	var ld := 2.6 if is_ns else span + 2.4
+	bm.size = Vector3(lw, 1.5, ld)
 	lintel.mesh = bm
 	lintel.material_override = _steel_mat
 	lintel.position = Vector3(x, h + 0.9, z)
 	_arch_root.add_child(lintel)
+	_attach_box_occluder(_arch_root, Vector3(x, h + 0.9, z), Vector3(lw - 0.16, 1.34, ld - 0.16), Vector3.ZERO)
+
+func _attach_box_occluder(parent: Node3D, local_center: Vector3, box_size: Vector3, parent_world_offset: Vector3) -> void:
+	var occ_inst := OccluderInstance3D.new()
+	var box_occ := BoxOccluder3D.new()
+	box_occ.size = box_size
+	occ_inst.occluder = box_occ
+	occ_inst.position = local_center
+	parent.add_child(occ_inst)
+	var world_center := parent_world_offset + local_center
+	occluder_aabbs.append(AABB(world_center - box_size * 0.5, box_size))
 
 # ---------- Pooled Loot Pickups (Built Once, Reused Every Match!) ----------
 
