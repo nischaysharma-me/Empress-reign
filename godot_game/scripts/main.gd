@@ -10,6 +10,13 @@ const MAX_SPARKS := 200
 
 const DOOM_SCENE := "res://assets/models/doctor_doom.glb"
 const EMPRESS_SCENE := "res://assets/models/sorceress.glb"
+const TARGET_CHAR_HEIGHT := 2.45
+
+const FORCEFIELD_SHADER := preload("res://shaders/forcefield.gdshader")
+const VOID_DOME_SHADER := preload("res://shaders/void_dome.gdshader")
+const STORM_WALL_SHADER := preload("res://shaders/storm_wall.gdshader")
+
+var _pbr := PBRLibrary.new()
 
 var _state := "title" # title | playing | ended
 var _selected_char := "doom" # doom | empress
@@ -72,76 +79,98 @@ func _ready() -> void:
 
 func _build_environment() -> void:
 	var we := WorldEnvironment.new()
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.04, 0.06, 0.11)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.55, 0.65, 0.85)
-	env.ambient_light_energy = 0.7
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.07, 0.10, 0.17)
-	env.fog_density = 0.008
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	we.environment = env
+	we.environment = _pbr.build_citadel_environment()
 	add_child(we)
 
+	# Cool moonlit key light with crisp shadows
 	var moon := DirectionalLight3D.new()
 	moon.position = Vector3(36, 72, 32)
 	moon.look_at(Vector3.ZERO, Vector3.UP)
-	moon.light_energy = 1.65
+	moon.light_energy = 2.0
 	moon.light_color = Color(0.92, 0.96, 1.0)
 	moon.shadow_enabled = true
 	add_child(moon)
 
-	var rim := DirectionalLight3D.new()
-	rim.position = Vector3(-48, 28, -40)
-	rim.look_at(Vector3.ZERO, Vector3.UP)
-	rim.light_energy = 0.65
-	rim.light_color = Color(0.18, 0.96, 0.55)
-	add_child(rim)
+	# Emerald Latverian rim light (highlights Doom armor bevels)
+	var rim_doom := DirectionalLight3D.new()
+	rim_doom.position = Vector3(-48, 28, -40)
+	rim_doom.look_at(Vector3.ZERO, Vector3.UP)
+	rim_doom.light_energy = 0.85
+	rim_doom.light_color = Color(0.18, 0.96, 0.55)
+	add_child(rim_doom)
+
+	# Astral violet fill rim (highlights Empress silk, brass & hair)
+	var rim_emp := DirectionalLight3D.new()
+	rim_emp.position = Vector3(46, 22, -34)
+	rim_emp.look_at(Vector3.ZERO, Vector3.UP)
+	rim_emp.light_energy = 0.65
+	rim_emp.light_color = Color(0.76, 0.45, 1.0)
+	add_child(rim_emp)
 
 func _build_arena() -> void:
-	var ground_mat := StandardMaterial3D.new()
-	ground_mat.albedo_color = Color(0.14, 0.18, 0.25)
-	ground_mat.roughness = 0.78
-	ground_mat.metallic = 0.12
-
+	# Carved obsidian / Latverian citadel stone PBR floor
+	var ground_mat := _pbr.build_arena_stone_material(Vector3(18, 18, 1))
 	var ground := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = ARENA_RADIUS + 4.0
 	cyl.bottom_radius = ARENA_RADIUS + 10.0
 	cyl.height = 4.0
-	cyl.radial_segments = 48
+	cyl.radial_segments = 64
 	ground.mesh = cyl
 	ground.material_override = ground_mat
 	ground.position.y = -2.0
 	add_child(ground)
 
-	# Glowing central citadel dais ring
-	var ring_mat := StandardMaterial3D.new()
-	ring_mat.albedo_color = Color(0.16, 0.96, 0.52)
-	ring_mat.emission_enabled = true
-	ring_mat.emission = Color(0.16, 0.96, 0.52)
-	ring_mat.emission_energy_multiplier = 1.4
-	var center_ring := MeshInstance3D.new()
-	var ct := TorusMesh.new()
-	ct.inner_radius = 9.0
-	ct.outer_radius = 9.45
-	center_ring.mesh = ct
-	center_ring.material_override = ring_mat
-	center_ring.position.y = 0.05
-	add_child(center_ring)
+	# Forged dark steel outer arena rim
+	var steel_mat := _pbr.build_forged_metal_material()
+	var outer_rim := MeshInstance3D.new()
+	var ot := TorusMesh.new()
+	ot.inner_radius = ARENA_RADIUS + 1.5
+	ot.outer_radius = ARENA_RADIUS + 4.4
+	ot.rings = 64
+	ot.ring_segments = 16
+	outer_rim.mesh = ot
+	outer_rim.material_override = steel_mat
+	outer_rim.position.y = 0.25
+	add_child(outer_rim)
 
-	# Ring of obsidian citadel pillars
-	var pillar_mat := StandardMaterial3D.new()
-	pillar_mat.albedo_color = Color(0.10, 0.12, 0.18)
-	pillar_mat.roughness = 0.45
-	pillar_mat.metallic = 0.55
+	# Glowing concentric citadel rune rings
+	var emerald_rune := StandardMaterial3D.new()
+	emerald_rune.albedo_color = Color(0.16, 0.96, 0.52)
+	emerald_rune.emission_enabled = true
+	emerald_rune.emission = Color(0.16, 0.96, 0.52)
+	emerald_rune.emission_energy_multiplier = 2.0
+	var violet_rune := StandardMaterial3D.new()
+	violet_rune.albedo_color = Color(0.72, 0.35, 1.0)
+	violet_rune.emission_enabled = true
+	violet_rune.emission = Color(0.72, 0.35, 1.0)
+	violet_rune.emission_energy_multiplier = 1.8
+
+	for spec in [[9.0, 9.45, emerald_rune], [28.0, 28.35, violet_rune], [48.0, 48.35, emerald_rune]]:
+		var ring_m := MeshInstance3D.new()
+		var ct := TorusMesh.new()
+		ct.inner_radius = spec[0]
+		ct.outer_radius = spec[1]
+		ct.rings = 64
+		ring_m.mesh = ct
+		ring_m.material_override = spec[2]
+		ring_m.position.y = 0.04
+		add_child(ring_m)
+
+	# Ring of carved obsidian citadel pillars with forged steel bands & glowing braziers
+	var pillar_mat := _pbr.build_pillar_stone_material()
 	var pmesh := CylinderMesh.new()
 	pmesh.top_radius = 1.9
 	pmesh.bottom_radius = 2.4
 	pmesh.height = 14.0
 	pmesh.radial_segments = 8
+	var band_mesh := TorusMesh.new()
+	band_mesh.inner_radius = 1.85
+	band_mesh.outer_radius = 2.25
+	band_mesh.rings = 16
+	var brazier_mesh := SphereMesh.new()
+	brazier_mesh.radius = 0.65
+	brazier_mesh.height = 1.3
 
 	for i in range(10):
 		var a := (float(i) / 10.0) * TAU
@@ -153,16 +182,25 @@ func _build_arena() -> void:
 		m.material_override = pillar_mat
 		m.position = Vector3(px, 7.0, pz)
 		add_child(m)
+
+		var band := MeshInstance3D.new()
+		band.mesh = band_mesh
+		band.material_override = steel_mat
+		band.position = Vector3(px, 11.2, pz)
+		add_child(band)
+
+		var rune_col: StandardMaterial3D = emerald_rune if i % 2 == 0 else violet_rune
+		var orb := MeshInstance3D.new()
+		orb.mesh = brazier_mesh
+		orb.material_override = rune_col
+		orb.position = Vector3(px, 14.8, pz)
+		add_child(orb)
+
 		_obstacles.append(Vector3(px, pz, 2.6))
 
-	# Storm ring wall
-	var storm_mat := StandardMaterial3D.new()
-	storm_mat.albedo_color = Color(0.68, 0.22, 1.0, 0.34)
-	storm_mat.emission_enabled = true
-	storm_mat.emission = Color(0.68, 0.22, 1.0)
-	storm_mat.emission_energy_multiplier = 1.6
-	storm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	storm_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Animated arcane storm barrier wall
+	var storm_mat := ShaderMaterial.new()
+	storm_mat.shader = STORM_WALL_SHADER
 
 	_storm_ring = MeshInstance3D.new()
 	var scyl := CylinderMesh.new()
@@ -171,7 +209,7 @@ func _build_arena() -> void:
 	scyl.height = 38.0
 	scyl.cap_top = false
 	scyl.cap_bottom = false
-	scyl.radial_segments = 48
+	scyl.radial_segments = 64
 	_storm_ring.mesh = scyl
 	_storm_ring.material_override = storm_mat
 	_storm_ring.position.y = 19.0
@@ -412,9 +450,15 @@ func _spawn_fighter(id: String, name_str: String, is_player: bool, pos: Vector3,
 		model = res.instantiate()
 		model.rotation.y = PI # align Blender +Z forward with Godot -Z forward
 		root.add_child(model)
+		# Normalize height to 2.45m and ground boots cleanly at y=0
+		_normalize_model(model)
+		# Apply full procedural PBR texture sets (albedo/normal/roughness/metallic/rim/clearcoat/emission)
+		_pbr.apply_character_pbr(model, id, false)
 		anim = _find_anim_player(model)
-		if anim and anim.has_animation("Idle"):
-			anim.play("Idle")
+		if anim:
+			_configure_animation_loops(anim)
+			if anim.has_animation("Idle"):
+				anim.play("Idle", 0.0)
 	else:
 		model = MeshInstance3D.new()
 		var cap := CapsuleMesh.new()
@@ -422,21 +466,40 @@ func _spawn_fighter(id: String, name_str: String, is_player: bool, pos: Vector3,
 		model.position.y = 1.0
 		root.add_child(model)
 
-	# Hex-style translucent shield sphere
+	# Glowing ground aura ring under fighter
+	var aura := MeshInstance3D.new()
+	var ar := TorusMesh.new()
+	ar.inner_radius = 0.78
+	ar.outer_radius = 0.96
+	ar.rings = 32
+	var amat := StandardMaterial3D.new()
+	var accent := Color(0.15, 0.96, 0.52) if id == "doom" else Color(0.78, 0.48, 1.0)
+	amat.albedo_color = accent
+	amat.emission_enabled = true
+	amat.emission = accent
+	amat.emission_energy_multiplier = 1.8
+	amat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	aura.mesh = ar
+	aura.material_override = amat
+	aura.position.y = 0.05
+	root.add_child(aura)
+
+	# Real-time GLSL Hexagonal Energy Forcefield dome (port of src/forcefield.js)
 	var sh_mesh := MeshInstance3D.new()
 	var sh_sph := SphereMesh.new()
-	sh_sph.radius = 1.55
-	sh_sph.height = 3.1
-	var sh_mat := StandardMaterial3D.new()
-	sh_mat.albedo_color = Color(0.15, 0.96, 0.52, 0.25) if id == "doom" else Color(0.78, 0.48, 1.0, 0.25)
-	sh_mat.emission_enabled = true
-	sh_mat.emission = Color(0.15, 0.96, 0.52) if id == "doom" else Color(0.78, 0.48, 1.0)
-	sh_mat.emission_energy_multiplier = 1.2
-	sh_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	sh_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sh_sph.radius = 1.78
+	sh_sph.height = 3.56
+	sh_sph.radial_segments = 28
+	sh_sph.rings = 20
+	var sh_mat := ShaderMaterial.new()
+	sh_mat.shader = FORCEFIELD_SHADER
+	sh_mat.set_shader_parameter("base_color", accent)
+	sh_mat.set_shader_parameter("rim_color", Color(1.0, 0.82, 0.40) if id == "doom" else Color(1.0, 0.88, 0.40))
+	sh_mat.set_shader_parameter("overcharge", 0.0)
+	sh_mat.set_shader_parameter("opacity", 0.86)
 	sh_mesh.mesh = sh_sph
 	sh_mesh.material_override = sh_mat
-	sh_mesh.position.y = 1.15
+	sh_mesh.position.y = 1.25
 	sh_mesh.visible = false
 	root.add_child(sh_mesh)
 
@@ -481,6 +544,47 @@ func _find_anim_player(node: Node) -> AnimationPlayer:
 		if found:
 			return found
 	return null
+
+func _configure_animation_loops(anim: AnimationPlayer) -> void:
+	# GLB clips default to LOOP_NONE in Godot — set LOOP_LINEAR on looping locomotion clips
+	# so Idle, Walk, Run, and Fly_Hover never freeze after one cycle!
+	for n in anim.get_animation_list():
+		var clip: Animation = anim.get_animation(n)
+		if clip == null:
+			continue
+		if n in ["Idle", "Walk", "Run", "Fly_Hover"]:
+			clip.loop_mode = Animation.LOOP_LINEAR
+		else:
+			clip.loop_mode = Animation.LOOP_NONE
+
+func _normalize_model(model: Node3D) -> void:
+	var bounds := _compute_mesh_aabb(model, Transform3D.IDENTITY)
+	if bounds.size.y > 0.001:
+		var s := TARGET_CHAR_HEIGHT / bounds.size.y
+		model.scale = Vector3.ONE * s
+		var scaled := _compute_mesh_aabb(model, Transform3D(Basis.from_scale(Vector3.ONE * s), Vector3.ZERO))
+		model.position.y = -scaled.position.y + 0.02
+
+func _compute_mesh_aabb(node: Node, xf: Transform3D) -> AABB:
+	var cur := xf
+	if node is Node3D:
+		cur = xf * (node as Node3D).transform
+	var result := AABB()
+	var has_any := false
+	if node is MeshInstance3D and node.mesh != null:
+		var local_box: AABB = node.mesh.get_aabb()
+		var t_box := cur * local_box
+		result = t_box
+		has_any = true
+	for ch in node.get_children():
+		var child_box := _compute_mesh_aabb(ch, cur)
+		if child_box.size.length_squared() > 0.0:
+			if has_any:
+				result = result.merge(child_box)
+			else:
+				result = child_box
+				has_any = true
+	return result
 
 func _start_match() -> void:
 	_clear_match()
@@ -669,18 +773,28 @@ func _update_fighters(dt: float) -> void:
 		f.root.rotation.y = f.yaw
 		f.root.visible = f.is_player or f.dim_timer <= 0.0
 		f.shield_mesh.visible = f.root.visible and (f.shield_timer > 0.0 or f.inf_shield_timer > 0.0)
+		if f.shield_mesh.visible and f.shield_mesh.material_override is ShaderMaterial:
+			(f.shield_mesh.material_override as ShaderMaterial).set_shader_parameter("overcharge", 1.0 if f.inf_shield_timer > 0.0 else 0.0)
 
-		# Multi-clip animation switcher
+		# Multi-clip skeletal animation switcher with speed coupling
 		if f.anim:
 			if f.anim_lock > 0.0:
 				f.anim_lock -= dt
 			else:
 				var hspd := Vector2(f.vel.x, f.vel.z).length()
 				var target := "Idle"
-				if f.fly_timer > 0.0 and f.anim.has_animation("Fly_Hover"): target = "Fly_Hover"
-				elif (f.sky_dropping or f.pos.y > 0.35) and f.anim.has_animation("Jump"): target = "Jump"
-				elif hspd >= 7.8 and f.anim.has_animation("Run"): target = "Run"
-				elif hspd >= 1.0 and f.anim.has_animation("Walk"): target = "Walk"
+				var spd_scale := 1.0
+				if f.fly_timer > 0.0 and f.anim.has_animation("Fly_Hover"):
+					target = "Fly_Hover"
+				elif (f.sky_dropping or f.pos.y > 0.35) and f.anim.has_animation("Jump"):
+					target = "Jump"
+				elif hspd >= 7.8 and f.anim.has_animation("Run"):
+					target = "Run"
+					spd_scale = clampf(hspd / 11.5, 0.85, 1.38)
+				elif hspd >= 0.8 and f.anim.has_animation("Walk"):
+					target = "Walk"
+					spd_scale = clampf(hspd / 5.5, 0.78, 1.35)
+				f.anim.speed_scale = spd_scale
 				if f.anim.current_animation != target and f.anim.has_animation(target):
 					f.anim.play(target, 0.16)
 
@@ -835,18 +949,16 @@ func _spawn_void(owner: Dictionary, pos: Vector3, radius: float, life: float) ->
 	var sph := SphereMesh.new()
 	sph.radius = radius
 	sph.height = radius * 2.0
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.12, 0.92, 0.52, 0.28)
-	mat.emission_enabled = true
-	mat.emission = Color(0.15, 0.96, 0.52)
-	mat.emission_energy_multiplier = 1.1
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	sph.radial_segments = 32
+	sph.rings = 20
+	var mat := ShaderMaterial.new()
+	mat.shader = VOID_DOME_SHADER
+	mat.set_shader_parameter("fade", 1.0)
 	m.mesh = sph
 	m.material_override = mat
 	m.position = Vector3(pos.x, 0.0, pos.z)
 	add_child(m)
-	_voids.append({"root": m, "owner": owner, "pos": pos, "radius": radius, "life": life})
+	_voids.append({"root": m, "mat": mat, "owner": owner, "pos": pos, "radius": radius, "life": life, "max_life": life})
 
 func _inside_enemy_void(f: Dictionary) -> bool:
 	for v in _voids:
@@ -877,8 +989,12 @@ func _update_voids(dt: float) -> void:
 		if v.life <= 0.0:
 			v.root.queue_free()
 			_voids.remove_at(i)
-		elif v.owner.alive and Vector2(v.owner.pos.x - v.pos.x, v.owner.pos.z - v.pos.z).length() <= v.radius:
-			v.owner.hp = minf(v.owner.max_hp, v.owner.hp + 12.0 * dt)
+		else:
+			if v.has("mat") and v.mat is ShaderMaterial:
+				var fade := clampf(v.life / 1.0, 0.0, 1.0)
+				(v.mat as ShaderMaterial).set_shader_parameter("fade", fade)
+			if v.owner.alive and Vector2(v.owner.pos.x - v.pos.x, v.owner.pos.z - v.pos.z).length() <= v.radius:
+				v.owner.hp = minf(v.owner.max_hp, v.owner.hp + 12.0 * dt)
 
 func _update_clones_and_golems(dt: float) -> void:
 	for pool in [_clones, _golems]:
@@ -1003,6 +1119,7 @@ func _end_match(msg: String) -> void:
 
 func _play_one_shot(f: Dictionary, clip: String, dur: float) -> void:
 	if f.anim and f.anim.has_animation(clip):
+		f.anim.speed_scale = 1.0
 		f.anim.play(clip, 0.08)
 		f.anim_lock = dur
 
