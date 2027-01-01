@@ -787,10 +787,10 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 				for k in [-1, 0, 1]:
 					_spawn_projectile(f["pos"] + Vector3(0, 1.5, 0), base.rotated(Vector3.UP, k * 0.22) * 50.0, 34.0, 0.65, 6.0, Color(0.3, 1.0, 0.6), f)
 				if f["is_player"]: _sfx.heavy(true)
-			3: # CLONE (never counted as player!)
+			3: # CLONE (real animated Doom GLB with movement & shooting — never counted as player!)
 				cds[3] = 18.0
 				if _clones.size() < 4:
-					_spawn_minion(_clones, f, Color(0.0, 1.0, 0.65), 1.0)
+					_spawn_doom_clone(f)
 					_ui.set_banner("DOOMBOT CLONE DEPLOYED!", 1.3)
 					if f["is_player"]: _sfx.shield()
 			4: # INFINITE SHIELD
@@ -814,10 +814,10 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 				cds[1] = 10.0
 				f["fly_timer"] = 0.0 if float(f["fly_timer"]) > 0.0 else 7.0
 				if f["is_player"]: _sfx.dash()
-			2: # GOLEMS
+			2: # GOLEMS (moving & shooting volcanic stone golems — never counted as player!)
 				cds[2] = 16.0
 				if _golems.size() < 4:
-					_spawn_minion(_golems, f, Color(0.75, 0.55, 1.0), 1.3)
+					_spawn_stone_golem(f)
 					_ui.set_banner("STONE GOLEM SUMMONED!", 1.3)
 					if f["is_player"]: _sfx.shield()
 			3: # FIREBALL x5
@@ -866,25 +866,134 @@ func _inside_enemy_void(f: Dictionary) -> bool:
 			return true
 	return false
 
-func _spawn_minion(pool: Array[Dictionary], owner: Dictionary, col: Color, sc: float) -> void:
+func _spawn_doom_clone(owner: Dictionary) -> void:
 	var body := CharacterBody3D.new()
-	body.collision_layer = 2; body.collision_mask = 3
-	var p: Vector3 = owner["pos"] + Vector3(randf_range(-3.5, 3.5), 0.1, randf_range(-3.5, 3.5))
+	body.collision_layer = 2
+	body.collision_mask = 3
+	body.floor_snap_length = 0.35
+	var p: Vector3 = owner["pos"] + Vector3(randf_range(-4.0, 4.0), 0.15, randf_range(-4.0, 4.0))
+	var yaw: float = owner["yaw"]
 	body.position = p
+	body.rotation.y = yaw
 	add_child(body)
+
 	var mcol := CollisionShape3D.new()
 	var mcap := CapsuleShape3D.new()
-	mcap.radius = 0.55 * sc; mcap.height = 1.9 * sc
-	mcol.shape = mcap; mcol.position.y = 0.95 * sc
+	mcap.radius = 0.62
+	mcap.height = 2.40
+	mcol.shape = mcap
+	mcol.position.y = 1.20
 	body.add_child(mcol)
-	var m := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.95 * sc, 1.85 * sc, 0.7 * sc)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = col; mat.emission_enabled = true; mat.emission = col; mat.emission_energy_multiplier = 0.9
-	m.mesh = bm; m.material_override = mat; m.position.y = 0.95 * sc
-	body.add_child(m)
-	pool.append({"root": body, "owner": owner, "pos": p, "vel": Vector3.ZERO, "hp": 100.0, "life": 18.0, "cd": 0.6})
+
+	var cfg := CharacterRoster.get_by_id("doom")
+	var res := load(cfg["model_path"]) as PackedScene
+	var model: Node3D
+	var anim: AnimationPlayer = null
+	var rig: CharacterRigController = null
+	if res != null:
+		model = res.instantiate() as Node3D
+		model.rotation.y = cfg["model_rot_y"]
+		body.add_child(model)
+		_normalize_model(model)
+		# Apply emerald-tinted spectral PBR armor so clones are unmistakably real Doctor Doom!
+		_pbr.apply_character_pbr(model, "doom", true)
+		anim = _find_anim_player(model)
+		if anim != null:
+			_configure_animation_loops(anim)
+			if anim.has_animation("Idle"): anim.play("Idle", 0.0)
+		rig = CharacterRigController.new()
+		rig.name = "CloneRig"
+		body.add_child(rig)
+		rig.setup(body, model, "doom")
+	else:
+		model = MeshInstance3D.new()
+		(model as MeshInstance3D).mesh = CapsuleMesh.new()
+		model.position.y = 1.2
+		body.add_child(model)
+
+	# Emerald spectral ground ring so player tells clones apart cleanly
+	var aura := MeshInstance3D.new()
+	var ar := TorusMesh.new()
+	ar.inner_radius = 0.72; ar.outer_radius = 0.88; ar.rings = 28
+	var amat := StandardMaterial3D.new()
+	amat.albedo_color = Color(0.0, 1.0, 0.65, 0.75)
+	amat.emission_enabled = true; amat.emission = Color(0.0, 1.0, 0.65); amat.emission_energy_multiplier = 1.7
+	amat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	aura.mesh = ar; aura.material_override = amat; aura.position.y = 0.05
+	body.add_child(aura)
+
+	_vfx.burst(p + Vector3(0, 1.2, 0), Color(0.15, 0.96, 0.52), false)
+	_clones.append({
+		"kind": "doom_clone",
+		"root": body,
+		"model": model,
+		"anim": anim,
+		"rig": rig,
+		"owner": owner,
+		"pos": p,
+		"vel": Vector3.ZERO,
+		"yaw": yaw,
+		"hp": 95.0,
+		"life": 20.0,
+		"cd": 0.45,
+		"anim_lock": 0.0,
+		"strafe": 1.0 if randf() > 0.5 else -1.0,
+		"ai_timer": randf_range(0.9, 2.0),
+		"accent": Color(0.15, 0.96, 0.52)
+	})
+
+func _spawn_stone_golem(owner: Dictionary) -> void:
+	var body := CharacterBody3D.new()
+	body.collision_layer = 2
+	body.collision_mask = 3
+	body.floor_snap_length = 0.35
+	var p: Vector3 = owner["pos"] + Vector3(randf_range(-4.0, 4.0), 0.15, randf_range(-4.0, 4.0))
+	var yaw: float = owner["yaw"]
+	body.position = p
+	body.rotation.y = yaw
+	add_child(body)
+
+	var mcol := CollisionShape3D.new()
+	var mcap := CapsuleShape3D.new()
+	mcap.radius = 0.72
+	mcap.height = 2.40
+	mcol.shape = mcap
+	mcol.position.y = 1.20
+	body.add_child(mcol)
+
+	var res := load("res://assets/models/magma_titan.glb") as PackedScene
+	var model: Node3D
+	if res != null:
+		model = res.instantiate() as Node3D
+		model.rotation.y = PI
+		body.add_child(model)
+		_normalize_model(model)
+	else:
+		model = MeshInstance3D.new()
+		(model as MeshInstance3D).mesh = BoxMesh.new()
+		model.position.y = 1.2
+		body.add_child(model)
+
+	_vfx.burst(p + Vector3(0, 1.2, 0), Color(0.78, 0.49, 1.0), false)
+	_golems.append({
+		"kind": "golem",
+		"root": body,
+		"model": model,
+		"base_y": model.position.y,
+		"anim": null,
+		"rig": null,
+		"owner": owner,
+		"pos": p,
+		"vel": Vector3.ZERO,
+		"yaw": yaw,
+		"hp": 115.0,
+		"life": 22.0,
+		"cd": 0.65,
+		"anim_lock": 0.0,
+		"strafe": 1.0 if randf() > 0.5 else -1.0,
+		"ai_timer": randf_range(1.0, 2.2),
+		"accent": Color(0.78, 0.49, 1.0)
+	})
 
 func _update_voids(dt: float) -> void:
 	for i in range(_voids.size() - 1, -1, -1):
@@ -905,20 +1014,93 @@ func _update_clones_and_golems(dt: float) -> void:
 			var u: Dictionary = pool[i]
 			u["life"] = float(u["life"]) - dt
 			u["cd"] = float(u["cd"]) - dt
+			u["ai_timer"] = float(u["ai_timer"]) - dt
+			if float(u["ai_timer"]) <= 0.0:
+				u["ai_timer"] = randf_range(0.9, 2.1)
+				if randf() < 0.45: u["strafe"] = -float(u["strafe"])
+
 			if float(u["hp"]) <= 0.0 or float(u["life"]) <= 0.0 or not u["owner"]["alive"]:
-				(u["root"] as Node).queue_free(); pool.remove_at(i); continue
+				_vfx.burst(u["pos"] + Vector3(0, 1.2, 0), u["accent"], false)
+				(u["root"] as Node).queue_free()
+				pool.remove_at(i)
+				continue
+
+			# Find nearest visible living enemy (never targets owner or Mirror Dimension Empress!)
+			var target: Dictionary = {}
+			var best := INF
+			for o in _fighters:
+				if not o["alive"] or o == u["owner"] or float(o["dim_timer"]) > 0.0: continue
+				var d: float = (u["pos"] as Vector3).distance_to(o["pos"])
+				if d < best: best = d; target = o
+
 			var ub: CharacterBody3D = u["root"]
 			var uv: Vector3 = u["vel"]
-			uv.y = uv.y - grav * dt if not ub.is_on_floor() else -0.2
-			ub.velocity = uv; ub.move_and_slide()
-			u["pos"] = ub.global_position; u["vel"] = ub.velocity
-			for o in _fighters:
-				if o["alive"] and o != u["owner"] and float(o["dim_timer"]) <= 0.0:
-					if float(u["cd"]) <= 0.0 and u["pos"].distance_to(o["pos"]) < 44.0:
-						u["cd"] = 1.25
-						var d: Vector3 = (o["pos"] + Vector3(0, 1.3, 0) - (u["pos"] + Vector3(0, 1.1, 0))).normalized()
-						_spawn_projectile(u["pos"] + Vector3(0, 1.1, 0), d * 50.0, 14.0, 0.36, 0.0, Color(0.85, 0.45, 1.0), u["owner"])
-					break
+			var is_clone: bool = u["kind"] == "doom_clone"
+			var move_spd := 10.6 if is_clone else 8.8
+			var desired := Vector3.ZERO
+			var look_pos := Vector3.ZERO
+			var has_t := false
+
+			if not target.is_empty():
+				var to_t: Vector3 = target["pos"] - u["pos"]
+				to_t.y = 0.0
+				var dist := to_t.length()
+				if dist > 0.01:
+					var dir := to_t / dist
+					var perp := Vector3(-dir.z, 0, dir.x) * float(u["strafe"])
+					desired = (dir * (1.0 if dist > 16.0 else (-0.55 if dist < 8.5 else 0.0)) + perp * 0.85).normalized()
+					u["yaw"] = lerp_angle(float(u["yaw"]), atan2(-dir.x, -dir.z), minf(1.0, dt * 8.5))
+					look_pos = target["pos"] + Vector3(0.0, 1.9, 0.0)
+					has_t = true
+
+				# Active shooting with real Attack_Primary animation!
+				if float(u["cd"]) <= 0.0 and dist < 48.0 and _drop_timer <= 0.0:
+					u["cd"] = 0.68 if is_clone else 1.15
+					var aim: Vector3 = ((target["pos"] as Vector3) + Vector3(0, 1.45, 0) - ((u["pos"] as Vector3) + Vector3(0, 1.5, 0))).normalized()
+					_spawn_projectile((u["pos"] as Vector3) + Vector3(0, 1.5, 0) + aim * 1.25, aim * (58.0 if is_clone else 50.0), 15.0 if is_clone else 14.0, 0.40, 0.0, u["accent"], u["owner"])
+					if u["anim"] != null and (u["anim"] as AnimationPlayer).has_animation("Attack_Primary"):
+						var ua: AnimationPlayer = u["anim"]
+						ua.speed_scale = 1.2
+						ua.play("Attack_Primary", 0.08)
+						u["anim_lock"] = 0.34
+			else:
+				# Orbit/escort owner when no enemy is visible!
+				var to_o: Vector3 = u["owner"]["pos"] - u["pos"]
+				to_o.y = 0.0
+				if to_o.length() > 7.0:
+					var dir := to_o.normalized()
+					desired = dir
+					u["yaw"] = lerp_angle(float(u["yaw"]), atan2(-dir.x, -dir.z), minf(1.0, dt * 6.5))
+
+			uv.x = lerpf(uv.x, desired.x * move_spd, minf(1.0, dt * 8.5))
+			uv.z = lerpf(uv.z, desired.z * move_spd, minf(1.0, dt * 8.5))
+			uv.y = uv.y - grav * dt if not ub.is_on_floor() else -0.25
+			ub.velocity = uv
+			ub.move_and_slide()
+			u["pos"] = ub.global_position
+			u["vel"] = ub.velocity
+			ub.rotation.y = float(u["yaw"])
+
+			var hspd := Vector2(uv.x, uv.z).length()
+			if u["anim"] != null:
+				var ua: AnimationPlayer = u["anim"]
+				if float(u["anim_lock"]) > 0.0:
+					u["anim_lock"] = float(u["anim_lock"]) - dt
+				else:
+					var clip := "Idle"
+					var spd_sc := 1.0
+					if not ub.is_on_floor() and ua.has_animation("Jump"): clip = "Jump"
+					elif hspd >= 7.0 and ua.has_animation("Run"): clip = "Run"; spd_sc = clampf(hspd / 10.5, 0.85, 1.35)
+					elif hspd >= 0.8 and ua.has_animation("Walk"): clip = "Walk"; spd_sc = clampf(hspd / 5.0, 0.78, 1.3)
+					ua.speed_scale = spd_sc
+					if ua.current_animation != clip and ua.has_animation(clip):
+						ua.play(clip, 0.16)
+			elif u.has("base_y"):
+				var gm: Node3D = u["model"]
+				gm.position.y = float(u["base_y"]) + sin(_elapsed * 8.0) * minf(0.12, hspd * 0.015)
+
+			if u["rig"] != null:
+				(u["rig"] as CharacterRigController).update_physics(dt, look_pos, has_t, ub.is_on_floor(), false, hspd)
 
 func _spawn_projectile(pos: Vector3, vel: Vector3, dmg: float, radius: float, splash: float, col: Color, owner: Dictionary) -> void:
 	var idx := _proj_cursor
@@ -948,10 +1130,18 @@ func _update_projectiles(dt: float) -> void:
 			if not res.is_empty():
 				hit = true; hit_pos = res["position"]
 				var col_obj = res["collider"]
+				var hit_fighter := false
 				for f in _fighters:
 					if f["alive"] and f != p["owner"] and float(f["dim_timer"]) <= 0.0 and f["root"] == col_obj:
 						_apply_damage(f, float(p["dmg"]), p["owner"], false)
+						hit_fighter = true
 						break
+				if not hit_fighter:
+					for pool in [_clones, _golems]:
+						for u in pool:
+							if u["owner"] != p["owner"] and u["root"] == col_obj:
+								u["hp"] = float(u["hp"]) - float(p["dmg"])
+								break
 		p["pos"] = hit_pos
 		if hit:
 			var sp: float = p["splash"]
