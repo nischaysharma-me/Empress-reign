@@ -12,6 +12,7 @@ const TILE_SIZE := 16.0
 const MAX_LOOT_POOL := 20
 
 const STORM_WALL_SHADER := preload("res://shaders/storm_wall.gdshader")
+const SpatialGridScript := preload("res://scripts/spatial_grid.gd")
 
 const WFC_TILES := [
 	{"id": "open",       "N": "O", "E": "O", "S": "O", "W": "O", "w": 5.5, "outer": false},
@@ -74,6 +75,7 @@ var _shards: Array[Dictionary] = []
 var _loot_pool: Array[Dictionary] = []
 var _loot_core_mats: Dictionary = {}
 var _loot_ring_mats: Dictionary = {}
+var _obs_grid: Node
 var _storm_wall: MeshInstance3D
 var _storm_edge: MeshInstance3D
 var _next_ring: MeshInstance3D
@@ -112,6 +114,10 @@ func setup(pbr_lib: PBRLibrary) -> void:
 	_loot_root.name = "LootPickups"
 	add_child(_loot_root)
 	_init_loot_pool()
+
+	_obs_grid = SpatialGridScript.new()
+	_obs_grid.name = "ArenaObstacleGrid"
+	add_child(_obs_grid)
 
 	regenerate_wfc(0)
 	reset_storm("royale")
@@ -529,6 +535,8 @@ func regenerate_wfc(seed_val := 0) -> int:
 				"wall_end_w":
 					_add_wall(wx - TILE_SIZE * 0.25, wz, TILE_SIZE * 0.5, false)
 					_add_pillar(wx, wz, 5.8, is_doom)
+	if _obs_grid != null:
+		_obs_grid.bake_obstacles(obstacles)
 	return wfc_seed
 
 func _add_walkway(x: float, z: float, w: float, d: float) -> void:
@@ -827,10 +835,7 @@ func spawn_loot(count := 16) -> void:
 			var r := randf_range(14.0, 82.0)
 			var cx := cos(a) * r
 			var cz := sin(a) * r
-			var blocked := false
-			for ob in obstacles:
-				if Vector2(cx - ob.x, cz - ob.y).length() < ob.z + 2.4:
-					blocked = true; break
+			var blocked: bool = _obs_grid.has_obstacle_near(cx, cz, 2.4) if _obs_grid != null else false
 			if not blocked:
 				pos = Vector3(cx, 1.3, cz)
 				break

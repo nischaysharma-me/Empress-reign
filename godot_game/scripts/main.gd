@@ -18,6 +18,7 @@ const ShaderPrecompilerScript := preload("res://scripts/shader_precompiler.gd")
 const EntityPoolScript := preload("res://scripts/entity_pool.gd")
 const LODManagerScript := preload("res://scripts/lod_manager.gd")
 const FlowFieldScript := preload("res://scripts/flow_field.gd")
+const SpatialGridScript := preload("res://scripts/spatial_grid.gd")
 
 var _pbr := PBRLibrary.new()
 var _sfx: SoundEngine
@@ -27,6 +28,8 @@ var _ui: GameUI
 var _pool: Node
 var _lod: Node
 var _flow: Node
+var _grid: Node
+var _nearby_buf: Array[Dictionary] = []
 var shaders_precompiled := false
 var precompiled_shader_count := 0
 
@@ -105,6 +108,10 @@ func _ready() -> void:
 	_flow.name = "SharedFlowField"
 	add_child(_flow)
 	_flow.bake_from_arena(_arena)
+
+	_grid = SpatialGridScript.new()
+	_grid.name = "SpatialGrid"
+	add_child(_grid)
 
 	_ui = GameUI.new()
 	add_child(_ui)
@@ -343,6 +350,7 @@ func _start_match() -> void:
 	_state = "playing"
 	_arena.reset_storm(_selected_mode)
 	_arena.spawn_loot(16 if _selected_mode != "practice" else 8)
+	_grid.rebuild_loot(_arena.loot_items)
 	_flow.force_invalidate()
 
 	var p_cfg := CharacterRoster.get_by_id(_selected_char)
@@ -478,12 +486,14 @@ func _physics_process(delta: float) -> void:
 			_ui.set_banner("ARENA LIVE — FIGHT!", 1.8)
 			_sfx.elimination()
 
+	_grid.rebuild_dynamic(_fighters, _clones, _golems)
 	_update_player(dt)
 	_update_shared_flow_field(dt)
 	_update_fighters(dt)
 	_update_loot()
 	_update_voids(dt)
 	_update_clones_and_golems(dt)
+	_grid.rebuild_dynamic(_fighters, _clones, _golems)
 	_lod.update_entities(_cam.global_position, _fighters, _clones, _golems, dt)
 	_update_projectiles(dt)
 
@@ -652,15 +662,14 @@ func _update_fighters(dt: float) -> void:
 				_vfx.footstep_dust(f["pos"], Color(0.55, 0.65, 0.78))
 				if f["is_player"]: _sfx.footstep((f["cfg"] as Dictionary)["is_heavy"])
 
-		# Update Foot IK, Ground Alignment, Head Look-At, Spring Bones & Cloth Collision
+		# Update Foot IK, Ground Alignment, Head Look-At, Spring Bones & Cloth Collision (SpatialGrid neighbor query!)
 		if f["rig"] != null:
 			var look_pos := Vector3.ZERO
 			var has_t := false
-			var best_d := 46.0
-			for o in _fighters:
-				if not o["alive"] or o == f or float(o["dim_timer"]) > 0.0: continue
-				var d: float = f["pos"].distance_to(o["pos"])
-				if d < best_d: best_d = d; look_pos = o["pos"] + Vector3(0.0, 1.92, 0.0); has_t = true
+			var near_o: Dictionary = _grid.find_nearest_enemy_fighter(f["pos"], 46.0, f, false)
+			if not near_o.is_empty():
+				look_pos = near_o["pos"] + Vector3(0.0, 1.92, 0.0)
+				has_t = true
 			if not has_t and f["is_player"]:
 				look_pos = _cam.global_position + (-_cam.global_transform.basis.z * 20.0); has_t = true
 			(f["rig"] as CharacterRigController).update_physics(dt, look_pos, has_t, on_floor, float(f["fly_timer"]) > 0.0 or f["sky_dropping"], hspd)
@@ -675,12 +684,7 @@ func _update_ai(f: Dictionary, dt: float) -> void:
 		f["ai_timer"] = randf_range(1.1, 2.4)
 		if randf() < 0.45: f["ai_strafe"] = -float(f["ai_strafe"])
 
-	var target: Dictionary = {}
-	var best := INF
-	for o in _fighters:
-		if not o["alive"] or o == f or float(o["dim_timer"]) > 0.0: continue
-		var d: float = f["pos"].distance_to(o["pos"])
-		if d < best: best = d; target = o
+	var target: Dictionary = _grid.find_nearest_enemy_fighter(f["pos"], 170.0, f, false)
 	if target.is_empty(): return
 
 	var to_t: Vector3 = target["pos"] - f["pos"]
@@ -690,6 +694,9 @@ func _update_ai(f: Dictionary, dt: float) -> void:
 	var spd: float = float((f["cfg"] as Dictionary)["move_speed"]) * spd_mul * 0.78
 	var out_storm := _selected_mode != "practice" and _arena.is_outside_storm(f["pos"])
 	var desired: Vector3 = _flow.compute_agent_move(f["pos"], target["pos"], out_storm, 9.5, 20.0, float(f["ai_strafe"]))
+	var sep: Vector3 = _grid.compute_neighbor_separation(f["pos"], f["root"], 2.5)
+	if sep.length_squared() > 0.001:
+		desired = (desired + sep * 0.65).normalized()
 
 	var v: Vector3 = f["vel"]
 	v.x = lerpf(v.x, desired.x * spd, minf(1.0, dt * 7.0))
@@ -710,27 +717,25 @@ func _update_ai(f: Dictionary, dt: float) -> void:
 		_trigger_signature_for(f, randi() % 4)
 
 func _update_loot() -> void:
-	for l in _arena.loot_items:
-		if not l["active"]: continue
+	for f in _fighters:
+		if not f["alive"]: continue
+		var l: Dictionary = _grid.pop_nearby_loot(f["pos"], 2.2)
+		if l.is_empty(): continue
 		var lp: Vector3 = l["pos"]
-		for f in _fighters:
-			if not f["alive"]: continue
-			if Vector2(f["pos"].x - lp.x, f["pos"].z - lp.z).length() < 2.2:
-				l["active"] = false
-				(l["node"] as Node3D).visible = false
-				match l["type"]:
-					"heal":
-						f["hp"] = minf(f["max_hp"], float(f["hp"]) + 45.0)
-						if f["is_player"]: _ui.set_banner("+45 HEALTH ORB", 1.1)
-					"shield":
-						f["shield"] = minf(f["max_shield"], float(f["shield"]) + 50.0)
-						if f["is_player"]: _ui.set_banner("+50 SHIELD ORB", 1.1)
-					"power":
-						f["damage_boost"] = 1.35
-						if f["is_player"]: _ui.set_banner("POWER SURGE (+35% DMG)", 1.3)
-				_vfx.burst(lp, l["color"], false)
-				if f["is_player"]: _sfx.pickup()
-				break
+		l["active"] = false
+		(l["node"] as Node3D).visible = false
+		match l["type"]:
+			"heal":
+				f["hp"] = minf(f["max_hp"], float(f["hp"]) + 45.0)
+				if f["is_player"]: _ui.set_banner("+45 HEALTH ORB", 1.1)
+			"shield":
+				f["shield"] = minf(f["max_shield"], float(f["shield"]) + 50.0)
+				if f["is_player"]: _ui.set_banner("+50 SHIELD ORB", 1.1)
+			"power":
+				f["damage_boost"] = 1.35
+				if f["is_player"]: _ui.set_banner("POWER SURGE (+35% DMG)", 1.3)
+		_vfx.burst(lp, l["color"], false)
+		if f["is_player"]: _sfx.pickup()
 
 # ---------- Combat & Powers ----------
 
@@ -800,30 +805,28 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 				_spawn_void(f, f["pos"], 10.0, 6.5)
 				_vfx.shockwave(f["pos"], Color(0.15, 0.96, 0.52), 10.5, 0.62)
 				if f["is_player"]: _sfx.void_pulse()
-				for o in _fighters:
-					if not o["alive"] or o == f: continue
-					if o["pos"].distance_to(f["pos"]) <= 10.0:
-						if float(o["dim_timer"]) > 0.0:
-							o["dim_timer"] = 0.0
-							_ui.set_banner("MIRROR DIMENSION SHATTERED BY VOID!", 1.8)
-						else:
-							_apply_damage(o, 60.0, f, false)
-							var push: Vector3 = (o["pos"] - f["pos"]).normalized()
-							o["vel"] += Vector3(push.x * 22.0, 8.0, push.z * 22.0)
+				_grid.query_fighters_in_radius(f["pos"], 10.0, f, true, _nearby_buf)
+				for o in _nearby_buf:
+					if float(o["dim_timer"]) > 0.0:
+						o["dim_timer"] = 0.0
+						_ui.set_banner("MIRROR DIMENSION SHATTERED BY VOID!", 1.8)
+					else:
+						_apply_damage(o, 60.0, f, false)
+						var push: Vector3 = (o["pos"] - f["pos"]).normalized()
+						o["vel"] += Vector3(push.x * 22.0, 8.0, push.z * 22.0)
 				_ui.set_banner("%s: NULL-VOID PULSE (-60)!" % f["name"], 1.5)
-			1: # SWAP (living only + spring reset!)
+			1: # SWAP (living only + nearest via SpatialGrid neighbor rings + spring reset!)
 				cds[1] = 8.0
-				for o in _fighters:
-					if o["alive"] and o != f and float(o["dim_timer"]) <= 0.0:
-						var old_p: Vector3 = f["pos"]
-						f["pos"] = o["pos"]; o["pos"] = old_p
-						if f["rig"] != null: (f["rig"] as CharacterRigController).reset_spring()
-						if o["rig"] != null: (o["rig"] as CharacterRigController).reset_spring()
-						var lock_y := atan2(-(old_p.x - f["pos"].x), -(old_p.z - f["pos"].z))
-						f["yaw"] = lock_y
-						if f["is_player"]: _cam_yaw = lock_y; _cam_ready = false; _sfx.dim_swap()
-						_vfx.burst(f["pos"] + Vector3(0, 1.3, 0), Color(0.15, 0.96, 0.52), true)
-						break
+				var swap_o: Dictionary = _grid.find_nearest_enemy_fighter(f["pos"], 160.0, f, false)
+				if not swap_o.is_empty():
+					var old_p: Vector3 = f["pos"]
+					f["pos"] = swap_o["pos"]; swap_o["pos"] = old_p
+					if f["rig"] != null: (f["rig"] as CharacterRigController).reset_spring()
+					if swap_o["rig"] != null: (swap_o["rig"] as CharacterRigController).reset_spring()
+					var lock_y := atan2(-(old_p.x - f["pos"].x), -(old_p.z - f["pos"].z))
+					f["yaw"] = lock_y
+					if f["is_player"]: _cam_yaw = lock_y; _cam_ready = false; _sfx.dim_swap()
+					_vfx.burst(f["pos"] + Vector3(0, 1.3, 0), Color(0.15, 0.96, 0.52), true)
 			2: # FIREBALL x3
 				cds[2] = 5.0
 				var base := -_cam.global_transform.basis.z.normalized() if f["is_player"] else Vector3(-sin(f["yaw"]), 0, -cos(f["yaw"]))
@@ -1109,13 +1112,8 @@ func _update_clones_and_golems(dt: float) -> void:
 					if u["rig"] != null: (u["rig"] as CharacterRigController).reset_spring()
 				continue
 
-			# Find nearest visible living enemy (never targets owner or Mirror Dimension Empress!)
-			var target: Dictionary = {}
-			var best := INF
-			for o in _fighters:
-				if not o["alive"] or o == u["owner"] or float(o["dim_timer"]) > 0.0: continue
-				var d: float = (u["pos"] as Vector3).distance_to(o["pos"])
-				if d < best: best = d; target = o
+			# Find nearest visible living enemy via SpatialGrid neighbor rings + 3×3 neighbor separation!
+			var target: Dictionary = _grid.find_nearest_enemy_fighter(u["pos"], 56.0, u["owner"], false)
 
 			var uv: Vector3 = u["vel"]
 			var is_clone: bool = u["kind"] == "doom_clone"
@@ -1132,6 +1130,9 @@ func _update_clones_and_golems(dt: float) -> void:
 					var dir := to_t / dist
 					var out_s := _selected_mode != "practice" and _arena.is_outside_storm(u["pos"])
 					desired = _flow.compute_agent_move(u["pos"], target["pos"], out_s, 8.5, 16.0, float(u["strafe"]))
+					var m_sep: Vector3 = _grid.compute_neighbor_separation(u["pos"], ub, 2.2)
+					if m_sep.length_squared() > 0.001:
+						desired = (desired + m_sep * 0.65).normalized()
 					var face_d := desired if (not _flow.has_grid_los(u["pos"], target["pos"]) and desired.length_squared() > 0.01) else dir
 					u["yaw"] = lerp_angle(float(u["yaw"]), atan2(-face_d.x, -face_d.z), minf(1.0, dt * 8.5))
 					look_pos = target["pos"] + Vector3(0.0, 1.9, 0.0)
@@ -1327,29 +1328,26 @@ func _update_projectiles(dt: float) -> void:
 				hit = true
 				hit_pos = res["position"]
 				var col_obj = res["collider"]
-				var hit_fighter := false
-				for f in _fighters:
-					if f["alive"] and f != p["owner"] and float(f["dim_timer"]) <= 0.0 and f["root"] == col_obj:
-						_apply_damage(f, float(p["dmg"]), p["owner"], false)
-						hit_fighter = true
-						break
-				if not hit_fighter:
-					for pool in [_clones, _golems]:
-						for u in pool:
-							if u["owner"] != p["owner"] and u["root"] == col_obj:
-								u["hp"] = float(u["hp"]) - float(p["dmg"])
-								break
+				var hit_entry: Dictionary = _grid.resolve_collider(col_obj)
+				if not hit_entry.is_empty():
+					var hu: Dictionary = hit_entry["unit"]
+					if bool(hit_entry["is_fighter"]):
+						if hu["alive"] and hu != p["owner"] and float(hu["dim_timer"]) <= 0.0:
+							_apply_damage(hu, float(p["dmg"]), p["owner"], false)
+					else:
+						if hu["owner"] != p["owner"]:
+							hu["hp"] = float(hu["hp"]) - float(p["dmg"])
 		p["pos"] = hit_pos
 		if hit:
 			var sp: float = p["splash"]
 			if sp > 0.0:
 				_vfx.shockwave(hit_pos, p["color"], sp, 0.45)
 				_sfx.explosion()
-				for f in _fighters:
-					if f["alive"] and f != p["owner"] and float(f["dim_timer"]) <= 0.0 and f["pos"].distance_to(hit_pos) <= sp:
-						_apply_damage(f, float(p["dmg"]) * 0.5, p["owner"], false)
-						var push: Vector3 = (f["pos"] - hit_pos).normalized()
-						f["vel"] += Vector3(push.x * 14.0, 5.5, push.z * 14.0)
+				_grid.query_fighters_in_radius(hit_pos, sp, p["owner"], false, _nearby_buf)
+				for f in _nearby_buf:
+					_apply_damage(f, float(p["dmg"]) * 0.5, p["owner"], false)
+					var push: Vector3 = (f["pos"] - hit_pos).normalized()
+					f["vel"] += Vector3(push.x * 14.0, 5.5, push.z * 14.0)
 			_vfx.burst(hit_pos, p["color"], sp > 0.0)
 			p["active"] = false
 			_proj_mm.set_instance_transform(i, hidden)
