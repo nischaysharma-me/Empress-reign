@@ -1,0 +1,45 @@
+# MAGMA TITAN (Molten Volcanic Golem) — Sculta 3D
+# Z-up, meters, facing -Y. Grounded at z=0 via --pivot base.
+
+def m_basalt(m) = m | mat("titan_basalt", color=(0.15, 0.12, 0.11), metallic=0.18, roughness=0.82)
+def m_obsidian(m) = m | mat("titan_obsidian", color=(0.09, 0.07, 0.07), metallic=0.35, roughness=0.58)
+def m_magma(m) = m | mat("titan_magma_core", color=(1.0, 0.33, 0.0), metallic=0.08, roughness=0.16, emissive=(1.0, 0.35, 0.0))
+def m_gold(m) = m | mat("titan_solar_fire", color=(1.0, 0.78, 0.18), metallic=0.05, roughness=0.12, emissive=(1.0, 0.68, 0.10))
+
+# 1. Massive Pillar Basalt Legs
+_leg_r = union([
+  icosphere(0.38, subdiv=0) | scale(1.0, 1.25, 0.52) | move(0.44, -0.06, 0.16),
+  icosphere(0.32, subdiv=0) | scale(0.95, 0.95, 1.45) | move(0.44, 0.0, 0.58),
+  icosphere(0.34, subdiv=0) | scale(1.0, 1.0, 1.25) | move(0.42, 0.02, 0.98)
+])
+legs = m_basalt(_leg_r | add(_leg_r | mirror(x)))
+
+# 2. Hulking Cracked Basalt Torso framing blazing Furnace Core
+pelvis = m_obsidian(icosphere(0.46, subdiv=0) | scale(1.22, 0.85, 0.62) | move(0, 0.0, 1.12))
+torso_back = m_basalt(icosphere(0.68, subdiv=0) | scale(1.18, 0.86, 1.05) | move(0, 0.10, 1.72))
+_chest_r = icosphere(0.40, subdiv=0) | scale(0.95, 0.72, 1.05) | move(0.36, -0.26, 1.82)
+chest_armor = m_obsidian(_chest_r | add(_chest_r | mirror(x)))
+
+furnace_core = m_magma(sphere(0.38, segs=18, rings=12) | move(0, -0.28, 1.76))
+furnace_heart = m_gold(icosphere(0.22, subdiv=1) | move(0, -0.44, 1.76))
+
+fissures = m_magma(union([
+  torus(0.50, 0.042, segs=16, rings=8) | rot(18, 14, 0) | move(0, 0.02, 1.44),
+  torus(0.54, 0.042, segs=16, rings=8) | rot(-16, -20, 0) | move(0, 0.02, 1.90)
+]))
+
+# 3. Colossal Shoulder Boulders & Crushing Gauntlet Fists
+_arm_r = union([
+  icosphere(0.46, subdiv=0) | scale(1.08, 1.0, 0.92) | move(1.04, 0.02, 2.12),
+  icosphere(0.30, subdiv=0) | scale(0.95, 0.95, 1.45) | move(1.12, -0.02, 1.62),
+  icosphere(0.42, subdiv=0) | scale(1.02, 1.15, 1.18) | move(1.14, -0.14, 1.02)
+])
+arms = m_basalt(_arm_r | add(_arm_r | mirror(x)))
+shoulder_vents = m_magma(union([cone(0.14, 0.02, 0.44, segs=5) | rot(-12, -sx*28, 0) | move(sx*1.08, 0.08, 2.52) for sx in [-1, 1]]))
+fist_glow = m_gold(union([sphere(0.14, segs=10, rings=8) | move(sx*1.14, -0.34, 1.02) for sx in [-1, 1]]))
+
+# 4. Crowned Volcanic Head & Molten Eyes
+head = m_obsidian(icosphere(0.38, subdiv=0) | scale(1.02, 0.98, 1.0) | move(0, -0.08, 2.38))
+crown_ring = m_magma(torus(0.38, 0.06, segs=12, rings=8) | move(0, -0.08, 2.58))
+crown_spikes = m_gold(union([cone(0.075, 0.01, 0.28, segs=5) | move(0.38*cos(2*pi*i/6), -0.08 + 0.38*sin(2*pi*i/6), 2.66) for i in range(6)]))
+eyes = m_gold(union([ellipsoid(0.075, 0.05, 0.05) | move(sx*0.15, -0.40, 2.40) for sx in [-1, 1]]))

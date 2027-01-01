@@ -1,0 +1,80 @@
+# RUNE CHIMERA (Mythic Bronze-Rune Chimera) — Sculta 3D
+# Z-up, meters, facing -Y. Grounded at z=0 via --pivot base.
+
+def m_bronze(m) = m | mat("chimera_bronze", color=(0.35, 0.21, 0.15), metallic=0.82, roughness=0.36)
+def m_gold(m) = m | mat("chimera_gold_trim", color=(0.82, 0.62, 0.28), metallic=0.94, roughness=0.22)
+def m_dark(m) = m | mat("chimera_obsidian", color=(0.14, 0.08, 0.09), metallic=0.68, roughness=0.34)
+def m_wing(m) = m | mat("chimera_wing_membrane", color=(0.24, 0.06, 0.12), metallic=0.18, roughness=0.45, emissive=(0.55, 0.08, 0.20))
+def m_crimson(m) = m | mat("chimera_crimson_rune", color=(0.96, 0.25, 0.37), metallic=0.15, roughness=0.14, emissive=(0.96, 0.22, 0.36))
+
+# 1. Clawed Armored Chimera Legs
+_leg_r = union([
+  ellipsoid(0.22, 0.30, 0.14) | move(0.36, -0.06, 0.12),
+  cone(0.04, 0.008, 0.16, segs=6) | rot(90, 0, 0) | move(0.27, -0.34, 0.08),
+  cone(0.04, 0.008, 0.16, segs=6) | rot(90, 0, 0) | move(0.36, -0.34, 0.08),
+  cone(0.04, 0.008, 0.16, segs=6) | rot(90, 0, 0) | move(0.45, -0.34, 0.08),
+  capsule(0.14, 0.56) | move(0.36, 0.02, 0.44),
+  ellipsoid(0.22, 0.24, 0.30) | move(0.34, 0.0, 0.84)
+])
+legs = m_dark(_leg_r | add(_leg_r | mirror(x)))
+
+# 2. Sculpted Lion-Armor Torso (closed revolve, matching LatheGeometry in src/chimera.js!)
+torso = m_bronze(revolve([
+  (0.0, 0.78),
+  (0.42, 0.90),
+  (0.36, 1.14),
+  (0.40, 1.34),
+  (0.54, 1.66),
+  (0.62, 1.90),
+  (0.55, 2.10),
+  (0.34, 2.24),
+  (0.0, 2.34)
+], segs=24) | scale(1.06, 0.88, 1.0) | smooth(45))
+
+# Burnished gold collar & rib trim rings
+armor_trim = m_gold(union([
+  torus(0.42, 0.045, segs=20, rings=8) | move(0, 0, 1.14),
+  torus(0.58, 0.050, segs=24, rings=8) | move(0, 0, 1.90),
+  torus(0.36, 0.050, segs=20, rings=8) | move(0, 0, 2.22)
+]))
+
+# Glowing crimson chest rune core
+chest_bezel = m_gold(torus(0.24, 0.045, segs=20, rings=8) | rot(90, 0, 0) | move(0, -0.53, 1.84))
+chest_core = m_crimson(icosphere(0.18, subdiv=1) | move(0, -0.51, 1.84))
+
+# 3. Armored Forearms & Pauldrons
+_arm_r = union([
+  ellipsoid(0.32, 0.30, 0.26) | move(0.66, 0.0, 2.04),
+  capsule(0.15, 0.56) | rot(-14, 14, 0) | move(0.76, -0.06, 1.62),
+  box(0.28, 0.30, 0.38) | bevel(all, 0.04, segs=2) | move(0.80, -0.14, 1.24)
+])
+arms = m_bronze(_arm_r | add(_arm_r | mirror(x)))
+
+# 4. Mighty Lion-Dragon Mane, Skull & Curved Ram Horns (tube!)
+mane = m_gold(icosphere(0.46, subdiv=1) | scale(1.08, 0.78, 1.05) | move(0, 0.04, 2.40))
+head = m_dark(ellipsoid(0.28, 0.42, 0.28) | rot(-8, 0, 0) | move(0, -0.22, 2.44))
+snout = m_bronze(box(0.30, 0.32, 0.18) | bevel(sharp, 0.04, segs=2) | move(0, -0.52, 2.38))
+eyes = m_crimson(union([ellipsoid(0.065, 0.05, 0.045) | move(sx*0.16, -0.44, 2.50) for sx in [-1, 1]]))
+
+_horn_r = tube([(0.20, -0.06, 2.62), (0.50, 0.20, 2.86), (0.64, 0.56, 2.74), (0.52, 0.70, 2.50)], r=0.075)
+_htip_r = cone(0.072, 0.012, 0.22, segs=8) | rot(150, 12, 0) | move(0.48, 0.74, 2.40)
+_horn_full = _horn_r | add(_htip_r)
+horns = m_crimson(_horn_full | add(_horn_full | mirror(x)))
+
+# 5. Sweeping Scalloped Dragon-Bat Wings (membranes swept BACK flush under golden spars!)
+_wmem_r = extrude2d(fillet2d([(0.22, 2.02, 0.05), (1.06, 2.94, 0.10), (2.10, 2.50, 0.12), (1.72, 1.72, 0.08), (1.26, 1.92, 0.08), (0.84, 1.48, 0.06), (0.26, 1.68, 0.05)], segs=4), -0.032, 0.032, plane="xz") | rot(0, 0, 24) | move(0.08, 0.22, 0.0)
+wing_membranes = m_wing(_wmem_r | add(_wmem_r | mirror(x)))
+
+_wspar_r = tube([(0.24, 0.28, 2.04), (1.02, 0.64, 2.92), (1.98, 1.06, 2.50)], r=0.065)
+_wclaw_r = cone(0.075, 0.01, 0.30, segs=6) | rot(-32, -36, 0) | move(1.08, 0.66, 3.08)
+_wbone = _wspar_r | add(_wclaw_r)
+wing_spars = m_gold(_wbone | add(_wbone | mirror(x)))
+
+# 6. Arching Segmented Scorpion Tail with Glowing Crimson Stinger
+tail_body = m_dark(tube([(0, 0.34, 1.02), (0, 0.92, 1.18), (0, 1.18, 1.78), (0, 0.98, 2.48), (0, 0.44, 2.88)], r=0.095))
+tail_rings = m_gold(union([
+  torus(0.115, 0.025, segs=12, rings=6) | rot(48, 0, 0) | move(0, 0.90, 1.24),
+  torus(0.115, 0.025, segs=12, rings=6) | rot(12, 0, 0) | move(0, 1.14, 1.80),
+  torus(0.115, 0.025, segs=12, rings=6) | rot(-26, 0, 0) | move(0, 0.92, 2.44)
+]))
+tail_stinger = m_crimson(cone(0.11, 0.008, 0.44, segs=6) | rot(108, 0, 0) | move(0, 0.32, 2.84))

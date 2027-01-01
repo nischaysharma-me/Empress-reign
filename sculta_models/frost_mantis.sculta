@@ -1,0 +1,41 @@
+# FROST MANTIS (Crystal Winged Mech) — Sculta 3D
+# Z-up, meters, facing -Y. Grounded at z=0 via --pivot base.
+
+def m_alloy(m) = m | mat("mantis_ice_alloy", color=(0.12, 0.24, 0.39), metallic=0.72, roughness=0.22)
+def m_dark(m) = m | mat("mantis_deep_steel", color=(0.06, 0.12, 0.21), metallic=0.82, roughness=0.28)
+def m_crystal(m) = m | mat("mantis_frost_crystal", color=(0.22, 0.74, 0.97), metallic=0.25, roughness=0.12, emissive=(0.18, 0.68, 0.96))
+def m_core(m) = m | mat("mantis_white_frost", color=(0.82, 0.95, 1.0), metallic=0.12, roughness=0.10, emissive=(0.55, 0.88, 1.0))
+
+# 1. Slender Faceted Insectoid Legs
+_leg_r = union([
+  cone(0.11, 0.02, 0.36, segs=4) | rot(90, 0, 0) | move(0.26, -0.06, 0.08),
+  cone(0.07, 0.12, 0.66, segs=5) | rot(-10, 0, 0) | move(0.26, 0.08, 0.42),
+  cone(0.11, 0.08, 0.56, segs=5) | rot(16, 0, 0) | move(0.26, 0.02, 0.88)
+])
+legs = m_dark(_leg_r | add(_leg_r | mirror(x)))
+
+# 2. Tapered Faceted Thorax & Carapace Abdomen
+abdomen = m_alloy(ellipsoid(0.28, 0.52, 0.24) | rot(-32, 0, 0) | move(0, 0.38, 1.04))
+thorax = m_alloy(cone(0.24, 0.40, 1.12, segs=6) | move(0, 0.0, 1.56))
+chest_gem = m_core(icosphere(0.18, subdiv=0) | scale(0.85, 0.55, 1.35) | move(0, -0.32, 1.72))
+
+# 3. Twin Pairs of Crystal Insectoid Wings (swept BACKWARD behind thorax!)
+_w_upper_r = extrude2d(fillet2d([(0.16, 1.78, 0.04), (1.18, 2.38, 0.08), (1.68, 2.02, 0.10), (1.22, 1.62, 0.08), (0.22, 1.62, 0.04)], segs=4), -0.025, 0.025, plane="xz") | rot(0, 0, 26) | move(0.06, 0.26, 0.0)
+_w_lower_r = extrude2d(fillet2d([(0.14, 1.56, 0.03), (0.96, 1.68, 0.06), (1.26, 1.32, 0.06), (0.76, 1.12, 0.05), (0.18, 1.36, 0.03)], segs=4), -0.02, 0.02, plane="xz") | rot(0, 0, 34) | move(0.05, 0.28, 0.0)
+wings_upper = m_crystal(_w_upper_r | add(_w_upper_r | mirror(x)))
+wings_lower = m_core(_w_lower_r | add(_w_lower_r | mirror(x)))
+
+# 4. Articulated Razor Scythe Forearms (blades anchored cleanly at wrists!)
+_arm_r = union([
+  icosphere(0.18, subdiv=0) | move(0.44, -0.02, 1.88),
+  capsule(0.075, 0.52) | rot(-32, 22, 0) | move(0.60, -0.18, 1.66)
+])
+arms = m_dark(_arm_r | add(_arm_r | mirror(x)))
+_blade_r = extrude2d(fillet2d([(0.0, 0.0, 0.02), (0.16, 0.45, 0.04), (0.08, 1.12, 0.02), (-0.08, 0.52, 0.03)], segs=3), -0.025, 0.025, plane="yz") | rot(-125, 8, 0) | move(0.68, -0.34, 1.48)
+scythe_blades = m_crystal(_blade_r | add(_blade_r | mirror(x)))
+
+# 5. Angular Mantis Head, Compound Eyes & Swept Antennae
+head = m_dark(cone(0.28, 0.12, 0.48, segs=4) | rot(180, 0, 45) | move(0, -0.12, 2.34))
+eyes = m_core(union([ellipsoid(0.10, 0.10, 0.08) | move(sx*0.18, -0.26, 2.36) for sx in [-1, 1]]))
+_ant_r = tube([(0.08, -0.18, 2.52), (0.28, -0.34, 2.74), (0.52, -0.22, 2.94)], r=0.022)
+antennae = m_crystal(_ant_r | add(_ant_r | mirror(x)))

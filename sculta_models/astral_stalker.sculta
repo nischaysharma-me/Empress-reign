@@ -1,0 +1,48 @@
+# ASTRAL STALKER (Shadow Wraith) — Sculta 3D
+# Z-up, meters, facing -Y. Grounded at z=0 via --pivot base.
+
+def m_chitin(m) = m | mat("stalker_chitin", color=(0.15, 0.07, 0.24), metallic=0.48, roughness=0.34)
+def m_shadow(m) = m | mat("stalker_obsidian", color=(0.06, 0.03, 0.11), metallic=0.72, roughness=0.28)
+def m_magenta(m) = m | mat("stalker_magenta", color=(0.85, 0.27, 0.94), metallic=0.15, roughness=0.14, emissive=(0.85, 0.24, 0.94))
+def m_violet(m) = m | mat("stalker_violet", color=(0.55, 0.20, 0.90), metallic=0.35, roughness=0.22, emissive=(0.50, 0.16, 0.85))
+
+# 1. Digitigrade Agile Hunter Legs
+_leg_r = union([
+  cone(0.14, 0.02, 0.42, segs=6) | rot(90, 0, 0) | move(0.28, -0.10, 0.08),
+  capsule(0.10, 0.56) | rot(-18, 0, 0) | move(0.28, 0.10, 0.36),
+  capsule(0.13, 0.54) | rot(20, 0, 0) | move(0.26, 0.04, 0.82)
+])
+legs = m_chitin(_leg_r | add(_leg_r | mirror(x)))
+
+# 2. Tapered Armored Wraith Torso
+_torso_rings = [
+  (0.92, [(0.26*cos(2*pi*i/12), 0.20*sin(2*pi*i/12)) for i in range(12)]),
+  (1.24, [(0.21*cos(2*pi*i/12), 0.17*sin(2*pi*i/12)) for i in range(12)]),
+  (1.62, [(0.42*cos(2*pi*i/12), 0.26*sin(2*pi*i/12)) for i in range(12)]),
+  (1.94, [(0.36*cos(2*pi*i/12), 0.22*sin(2*pi*i/12)) for i in range(12)]),
+  (2.08, [(0.16*cos(2*pi*i/12), 0.14*sin(2*pi*i/12)) for i in range(12)])
+]
+torso = m_shadow(loft(_torso_rings) | smooth(40))
+chest_core = m_magenta(icosphere(0.16, subdiv=0) | scale(0.85, 0.55, 1.45) | move(0, -0.24, 1.62))
+
+# 3. Sharp Crystal Dorsal Spikes & Shoulder Shards
+dorsal_spikes = m_magenta(union([cone(0.085, 0.008, 0.56 - i*0.06, segs=4) | rot(-32, 0, 0) | move(0, 0.26, 1.98 - i*0.24) for i in range(4)]))
+shoulder_shards = m_violet(union([cone(0.12, 0.01, 0.58, segs=4) | rot(-18, -sx*38, 0) | move(sx*0.48, 0.08, 1.98) for sx in [-1, 1]]))
+
+# 4. Scythe-Blade Hunter Arms (blades locked straight into wrist sockets!)
+_arm_r = union([
+  ellipsoid(0.22, 0.24, 0.20) | move(0.44, 0.0, 1.82),
+  capsule(0.095, 0.52) | rot(-14, 16, 0) | move(0.54, -0.06, 1.50),
+  capsule(0.085, 0.48) | rot(-52, 0, 0) | move(0.60, -0.28, 1.24)
+])
+arms = m_shadow(_arm_r | add(_arm_r | mirror(x)))
+scythes = m_magenta(union([cone(0.11, 0.008, 0.96, segs=4) | scale(0.45, 1.0, 1.0) | rot(-108, 0, 0) | move(sx*0.60, -0.44, 1.18) for sx in [-1, 1]]))
+
+# 5. Swept Horned Shadow Skull Helm & Glowing Eyes
+head = m_shadow(ellipsoid(0.22, 0.34, 0.24) | rot(-10, 0, 0) | move(0, -0.08, 2.24))
+crown_horns = m_magenta(union([cone(0.075, 0.008, 0.62, segs=4) | rot(-28, -sx*22, 0) | move(sx*0.18, 0.10, 2.48) for sx in [-1, 1]]))
+eyes = m_magenta(union([ellipsoid(0.055, 0.04, 0.032) | move(sx*0.11, -0.35, 2.26) for sx in [-1, 1]]))
+
+# 6. Articulated Bladed Whip Tail
+tail_seg = m_shadow(tube([(0, 0.18, 1.02), (0, 0.62, 0.94), (0, 0.98, 1.18), (0, 1.14, 1.52)], r=0.07))
+tail_blade = m_magenta(cone(0.11, 0.008, 0.50, segs=4) | rot(-28, 0, 0) | move(0, 1.24, 1.72))

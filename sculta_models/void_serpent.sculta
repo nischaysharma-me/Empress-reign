@@ -1,0 +1,57 @@
+# VOID SERPENT (Cyber Serpent) — Sculta 3D
+# Z-up, meters, facing -Y. Grounded at z=0 via --pivot base.
+
+def m_dark(m) = m | mat("serpent_obsidian", color=(0.04, 0.09, 0.13), metallic=0.86, roughness=0.28)
+def m_scale(m) = m | mat("serpent_hex_scale", color=(0.08, 0.22, 0.29), metallic=0.78, roughness=0.32)
+def m_glow(m) = m | mat("serpent_cyan_glow", color=(0.0, 0.96, 0.83), metallic=0.15, roughness=0.14, emissive=(0.0, 0.96, 0.83))
+def m_ice(m) = m | mat("serpent_sky_accent", color=(0.22, 0.74, 0.97), metallic=0.4, roughness=0.2, emissive=(0.15, 0.65, 0.95))
+
+# 1. Coiled armored base rings
+base_coil_outer = m_dark(torus(0.68, 0.22, segs=36, rings=16) | move(0, 0.08, 0.22) | smooth(45))
+base_coil_mid = m_scale(torus(0.46, 0.17, segs=32, rings=14) | rot(8, 0, 0) | move(0, 0.14, 0.44) | smooth(45))
+base_glow_seam = m_glow(torus(0.70, 0.035, segs=36, rings=10) | move(0, 0.08, 0.22))
+
+# 2. Sweeping S-curved cobra spine (watertight loft)
+_spine_rings = [
+  (0.32, [(0.42*cos(2*pi*i/18), 0.18 + 0.36*sin(2*pi*i/18)) for i in range(18)]),
+  (0.68, [(0.38*cos(2*pi*i/18), 0.34 + 0.33*sin(2*pi*i/18)) for i in range(18)]),
+  (1.08, [(0.31*cos(2*pi*i/18), 0.24 + 0.27*sin(2*pi*i/18)) for i in range(18)]),
+  (1.48, [(0.35*cos(2*pi*i/18), 0.02 + 0.25*sin(2*pi*i/18)) for i in range(18)]),
+  (1.86, [(0.29*cos(2*pi*i/18), -0.14 + 0.22*sin(2*pi*i/18)) for i in range(18)]),
+  (2.18, [(0.20*cos(2*pi*i/18), -0.16 + 0.17*sin(2*pi*i/18)) for i in range(18)])
+]
+body_torso = m_scale(loft(_spine_rings) | smooth(50))
+
+# Ribbed belly armor plates & glowing ventral circuits
+belly_ribs = m_dark(union([ellipsoid(0.24 - i*0.015, 0.09, 0.07) | rot(18, 0, 0) | move(0, 0.16 - i*0.085, 0.85 + i*0.22) for i in range(5)]))
+belly_glow = m_glow(union([torus(0.26 - i*0.012, 0.022, segs=20, rings=8) | rot(12, 0, 0) | move(0, 0.20 - i*0.08, 0.90 + i*0.22) for i in range(4)]))
+
+# 3. Flared Cyber Cobra Hood (contoured fillet2d profile, mirrored L/R)
+_hood_prof = fillet2d([(0.14, 1.38, 0.05), (0.62, 1.62, 0.12), (0.76, 1.98, 0.12), (0.56, 2.28, 0.10), (0.16, 2.18, 0.05)], segs=5)
+_hood_r = extrude2d(_hood_prof, -0.055, 0.055, plane="xz") | rot(0, 0, 22) | move(0.04, 0.12, 0.0)
+hood_plates = m_scale(_hood_r | add(_hood_r | mirror(x)))
+
+_hood_trim_r = tube([(0.24, 0.0, 1.44), (0.60, 0.0, 1.66), (0.72, 0.0, 1.98), (0.54, 0.0, 2.25)], r=0.036) | rot(0, 0, 22) | move(0.04, 0.07, 0.0)
+hood_trim = m_glow(_hood_trim_r | add(_hood_trim_r | mirror(x)))
+
+# 4. Sculpted Draconic Serpent Head, Jaw, Fangs, Eyes & Swept Crest Horns
+head_skull = m_dark(ellipsoid(0.25, 0.44, 0.21) | rot(-8, 0, 0) | move(0, -0.34, 2.24) | smooth(45))
+head_snout = m_dark(cone(0.20, 0.08, 0.44, segs=8) | rot(96, 0, 0) | move(0, -0.60, 2.18))
+head_jaw = m_scale(box(0.28, 0.44, 0.10) | rot(14, 0, 0) | move(0, -0.44, 2.04) | bevel(sharp, 0.025, segs=2))
+_fang_l = cone(0.032, 0.005, 0.16, segs=8) | rot(170, 0, 0) | move(-0.09, -0.66, 2.09)
+fangs = m_ice(_fang_l | add(_fang_l | mirror(x)))
+
+_eye_l = ellipsoid(0.075, 0.095, 0.058) | move(-0.18, -0.54, 2.28)
+eyes = m_glow(_eye_l | add(_eye_l | mirror(x)))
+
+_horn_r = tube([(0.16, -0.14, 2.34), (0.30, 0.12, 2.52), (0.38, 0.42, 2.66)], r=0.055)
+_horn_tip_r = cone(0.055, 0.01, 0.24, segs=10) | rot(-40, 22, 0) | move(0.41, 0.50, 2.74)
+_horn_full = _horn_r | add(_horn_tip_r)
+crest_horns = m_glow(_horn_full | add(_horn_full | mirror(x)))
+
+# 5. Dorsal glowing cyber spine fins
+dorsal_fins = m_ice(union([cone(0.065, 0.01, 0.34, segs=6) | rot(-62, 0, 0) | move(0, 0.48 - i*0.09, 0.80 + i*0.26) for i in range(5)]))
+
+# 6. Tail whip emerging behind coil
+tail_tip = m_dark(tube([(0.50, 0.48, 0.22), (0.78, 0.72, 0.48), (0.62, 0.96, 0.96), (0.28, 1.02, 1.42)], r=0.085))
+tail_blade = m_glow(cone(0.11, 0.01, 0.44, segs=4) | rot(-25, -18, 0) | move(0.24, 1.06, 1.56))
