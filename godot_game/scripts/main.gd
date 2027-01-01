@@ -41,8 +41,14 @@ var precompiled_shader_count := 0
 var _state := "title" # title | playing | ended
 var _paused := false
 var _selected_char := "doom"
+var _selected_map := "citadel" # citadel | island_of_time
 var _selected_mode := "royale" # royale | duel | practice
 var _difficulty := "MED" # EASY | MED | HARD
+var _world_env: WorldEnvironment
+var _sun_light: DirectionalLight3D
+var _rim_light_a: DirectionalLight3D
+var _rim_light_b: DirectionalLight3D
+var _surf_warn_cd := 0.0
 var _elapsed := 0.0
 var _drop_timer := 0.0
 var _last_drop_sec := 0
@@ -75,6 +81,30 @@ var _player: Dictionary = {}
 var _clones: Array[Dictionary] = []
 var _golems: Array[Dictionary] = []
 var _voids: Array[Dictionary] = []
+var _titan_eruptions: Array[Dictionary] = []
+var _titan_ashes: Array[Dictionary] = []
+var _titan_meteors: Array[Dictionary] = []
+var _titan_quakes: Array[Dictionary] = []
+var _titan_armors: Array[Dictionary] = []
+var _titan_volcano_mat: StandardMaterial3D
+var _titan_lava_mat: StandardMaterial3D
+var _titan_meteor_mat: StandardMaterial3D
+var _titan_armor_mat: StandardMaterial3D
+var _titan_ash_mat: StandardMaterial3D
+var _titan_ring_mat: StandardMaterial3D
+var _titan_marker_mat: StandardMaterial3D
+var _titan_fire_pillar_mat: StandardMaterial3D
+var _titan_pool_mesh: CylinderMesh
+var _titan_cone_mesh: CylinderMesh
+var _titan_crater_mesh: CylinderMesh
+var _titan_ash_disc_mesh: CylinderMesh
+var _titan_sense_ring_mesh: TorusMesh
+var _titan_marker_mesh: TorusMesh
+var _titan_meteor_mesh: SphereMesh
+var _titan_meteor_chunk_mesh: BoxMesh
+var _titan_quake_pillar_mesh: CylinderMesh
+var _titan_quake_slab_mesh: BoxMesh
+var _titan_armor_box_mesh: BoxMesh
 var _showcase_root: Node3D
 
 # 2-Layer Instanced 3D Plasma Projectile Model (Inner Core Lance + Gyroscopic Ring!) + CCD queries
@@ -95,7 +125,9 @@ func _ready() -> void:
 
 	_arena = WFCArena.new()
 	add_child(_arena)
-	_arena.setup(_pbr)
+	_arena.setup(_pbr, get_node_or_null("Terrain3D"), get_node_or_null("IslandTerrain3D"))
+
+	_init_titan_assets()
 
 	_vfx = VFXManager.new()
 	add_child(_vfx)
@@ -139,7 +171,7 @@ func _ready() -> void:
 
 	_ui = GameUI.new()
 	add_child(_ui)
-	_ui.setup(_pbr, _selected_char, _selected_mode, _difficulty, _arena.wfc_seed)
+	_ui.setup(_pbr, _selected_char, _selected_mode, _difficulty, _arena.wfc_seed, _selected_map)
 	_ui.set_autofire_enabled(_auto_fire)
 	_connect_ui()
 	_show_title()
@@ -154,28 +186,54 @@ func _ready() -> void:
 	precompiler.start(self, _cam, _pbr, _proj_mm)
 
 func _build_environment() -> void:
-	var we := WorldEnvironment.new()
-	we.environment = _pbr.build_citadel_environment()
-	add_child(we)
+	_world_env = WorldEnvironment.new()
+	_world_env.environment = _pbr.build_citadel_environment()
+	add_child(_world_env)
 
-	var moon := DirectionalLight3D.new()
-	moon.light_energy = 2.1
-	moon.light_color = Color(0.92, 0.96, 1.0)
-	moon.shadow_enabled = true
-	add_child(moon)
-	moon.look_at_from_position(Vector3(36, 72, 32), Vector3.ZERO, Vector3.UP)
+	_sun_light = DirectionalLight3D.new()
+	_sun_light.light_energy = 2.1
+	_sun_light.light_color = Color(0.92, 0.96, 1.0)
+	_sun_light.shadow_enabled = true
+	add_child(_sun_light)
+	_sun_light.look_at_from_position(Vector3(36, 72, 32), Vector3.ZERO, Vector3.UP)
 
-	var rim_doom := DirectionalLight3D.new()
-	rim_doom.light_energy = 0.85
-	rim_doom.light_color = Color(0.15, 0.96, 0.52)
-	add_child(rim_doom)
-	rim_doom.look_at_from_position(Vector3(-60, 28, -40), Vector3.ZERO, Vector3.UP)
+	_rim_light_a = DirectionalLight3D.new()
+	_rim_light_a.light_energy = 0.85
+	_rim_light_a.light_color = Color(0.15, 0.96, 0.52)
+	add_child(_rim_light_a)
+	_rim_light_a.look_at_from_position(Vector3(-60, 28, -40), Vector3.ZERO, Vector3.UP)
 
-	var rim_emp := DirectionalLight3D.new()
-	rim_emp.light_energy = 0.85
-	rim_emp.light_color = Color(0.78, 0.49, 1.0)
-	add_child(rim_emp)
-	rim_emp.look_at_from_position(Vector3(60, 26, -45), Vector3.ZERO, Vector3.UP)
+	_rim_light_b = DirectionalLight3D.new()
+	_rim_light_b.light_energy = 0.85
+	_rim_light_b.light_color = Color(0.78, 0.49, 1.0)
+	add_child(_rim_light_b)
+	_rim_light_b.look_at_from_position(Vector3(60, 26, -45), Vector3.ZERO, Vector3.UP)
+
+func _apply_map_selection(map_id: String) -> void:
+	_selected_map = map_id
+	_arena.set_active_map(map_id)
+	var is_island := (map_id == "island_of_time")
+	if _showcase_root != null:
+		_showcase_root.visible = (_state == "title" and not is_island)
+	if _world_env != null:
+		_world_env.environment = _pbr.build_island_environment() if is_island else _pbr.build_citadel_environment()
+	if _sun_light != null:
+		if is_island:
+			_sun_light.light_energy = 2.45
+			_sun_light.light_color = Color(1.0, 0.78, 0.54)
+			_sun_light.look_at_from_position(Vector3(90, 56, 120), Vector3(0, 14, -10), Vector3.UP)
+		else:
+			_sun_light.light_energy = 2.1
+			_sun_light.light_color = Color(0.92, 0.96, 1.0)
+			_sun_light.look_at_from_position(Vector3(36, 72, 32), Vector3.ZERO, Vector3.UP)
+	if _rim_light_a != null:
+		_rim_light_a.light_color = Color(1.0, 0.58, 0.22) if is_island else Color(0.15, 0.96, 0.52)
+		_rim_light_a.light_energy = 0.72 if is_island else 0.85
+	if _rim_light_b != null:
+		_rim_light_b.light_color = Color(0.76, 0.42, 1.0) if is_island else Color(0.78, 0.49, 1.0)
+		_rim_light_b.light_energy = 0.95 if is_island else 0.85
+	if _ui != null:
+		_ui.set_map_info(map_id, _arena.wfc_seed)
 
 func _build_projectile_pool() -> void:
 	# Layer 1: Inner White-Hot Elongated Plasma Lance Core
@@ -261,16 +319,16 @@ func _build_projectile_pool() -> void:
 	_ccd_sphere.radius = 0.35
 	_ccd_shape_q = PhysicsShapeQueryParameters3D.new()
 	_ccd_shape_q.shape = _ccd_sphere
-	_ccd_shape_q.collision_mask = 3
+	_ccd_shape_q.collision_mask = 11
 	_ccd_ray_q = PhysicsRayQueryParameters3D.new()
-	_ccd_ray_q.collision_mask = 3
+	_ccd_ray_q.collision_mask = 11
 	_aim_ray_q = PhysicsRayQueryParameters3D.new()
 	_aim_ray_q.collision_mask = 1
 
 func _build_camera() -> void:
 	_cam = Camera3D.new()
 	_cam.fov = 62.0
-	_cam.far = 360.0
+	_cam.far = 780.0
 	add_child(_cam)
 	_cam.look_at_from_position(Vector3(0.0, 4.4, 11.5), Vector3(0.0, 1.5, 0.0), Vector3.UP)
 	_cam.current = true
@@ -278,6 +336,7 @@ func _build_camera() -> void:
 func _connect_ui() -> void:
 	_ui.start_pressed.connect(func(): _sfx.ui_click(); _start_match())
 	_ui.character_selected.connect(func(id: String): _sfx.ui_click(); _selected_char = id; _rebuild_showcase())
+	_ui.map_selected.connect(func(mid: String): _sfx.ui_click(); _apply_map_selection(mid))
 	_ui.mode_selected.connect(func(m: String): _sfx.ui_click(); _selected_mode = m)
 	_ui.difficulty_selected.connect(func(d: String): _sfx.ui_click(); _difficulty = d)
 	_ui.reroll_map_pressed.connect(func():
@@ -339,7 +398,7 @@ func _show_title() -> void:
 	_paused = false
 	_clear_match()
 	_state = "title"
-	_showcase_root.visible = true
+	_showcase_root.visible = (_selected_map == "citadel")
 	_rebuild_showcase()
 	_ui.show_title()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -361,6 +420,7 @@ func _clear_match() -> void:
 	for v in _voids:
 		_pool.release_void(v)
 	_voids.clear()
+	_clear_titan_effects()
 	_player = {}
 	_drop_timer = 0.0
 	_kills = 0
@@ -449,6 +509,10 @@ func _start_match() -> void:
 	_clear_match()
 	_showcase_root.visible = false
 	_state = "playing"
+	if _selected_map == "citadel" and (_arena.cracked_count > 0 or _arena.destroyed_count > 0 or _arena.molten_count > 0 or _arena.frozen_count > 0 or _arena.lightning_struck_count > 0):
+		_arena.regenerate_wfc(_arena.wfc_seed)
+		_flow.bake_from_arena(_arena)
+		_occlusion.bake_from_arena(_arena)
 	_arena.reset_storm(_selected_mode)
 	_arena.spawn_loot(16 if _selected_mode != "practice" else 8)
 	_grid.rebuild_loot(_arena.loot_items)
@@ -459,10 +523,16 @@ func _start_match() -> void:
 
 	var rival := "empress" if _selected_char != "empress" else "doom"
 	if _selected_mode == "practice":
-		_player = _spawn_fighter(_selected_char, true, Vector3(0, 0.1, 14), 0.0, false)
+		var sp := _arena.get_practice_spawn()
+		_player = _spawn_fighter(_selected_char, true, sp["pos"], float(sp["yaw"]), false)
+		_cam_yaw = float(sp["yaw"])
+		if _selected_map == "island_of_time":
+			_ui.set_banner("ISLAND OF TIME — EXPLORE EMPRESS REIGN'S DOMAIN", 2.8)
 	elif _selected_mode == "duel":
-		_player = _spawn_fighter(_selected_char, true, Vector3(-18, 0.1, 0), -PI * 0.5, false)
-		_spawn_fighter(rival, false, Vector3(18, 0.1, 0), PI * 0.5, false)
+		var y1 := _arena.get_ground_height(-18.0, 0.0) + 0.3
+		var y2 := _arena.get_ground_height(18.0, 0.0) + 0.3
+		_player = _spawn_fighter(_selected_char, true, Vector3(-18, y1, 0), -PI * 0.5, false)
+		_spawn_fighter(rival, false, Vector3(18, y2, 0), PI * 0.5, false)
 	else:
 		# Full 8-Fighter Battle Royale: Player + ALL 7 others (Doom, Empress & 6 Sculta Creatures!)
 		var roster: Array[String] = [_selected_char]
@@ -474,7 +544,8 @@ func _start_match() -> void:
 			var a := (float(i) / float(roster.size())) * TAU
 			var px := cos(a) * 56.0
 			var pz := sin(a) * 56.0
-			var dy := 46.0 if i == 0 else randf_range(40.0, 54.0)
+			var base_y := _arena.get_ground_height(px, pz)
+			var dy := base_y + (46.0 if i == 0 else randf_range(40.0, 54.0))
 			var yaw := atan2(px, pz)
 			var f := _spawn_fighter(roster[i], i == 0, Vector3(px, dy, pz), yaw, true)
 			if i == 0:
@@ -563,9 +634,14 @@ func _process(delta: float) -> void:
 	if not _paused:
 		_elapsed += dt
 		if _state == "title":
-			var a := _elapsed * 0.24
-			_cam.position = Vector3(sin(a) * 11.5, 4.4, cos(a) * 11.5)
-			_cam.look_at(Vector3(0.0, 1.5, 0.0), Vector3.UP)
+			if _selected_map == "island_of_time":
+				var a := _elapsed * 0.12
+				_cam.position = Vector3(sin(a) * 148.0, 62.0, cos(a) * 148.0 + 18.0)
+				_cam.look_at(Vector3(0.0, 18.0, -18.0), Vector3.UP)
+			else:
+				var a := _elapsed * 0.24
+				_cam.position = Vector3(sin(a) * 11.5, 4.4, cos(a) * 11.5)
+				_cam.look_at(Vector3(0.0, 1.5, 0.0), Vector3.UP)
 		elif _state == "playing":
 			_update_camera(dt)
 		_frustum.update_from_camera(_cam)
@@ -573,6 +649,7 @@ func _process(delta: float) -> void:
 
 	if _state == "title":
 		_ui.update_hud({}, 0, 0, _arena, _fighters, dt)
+		_ui.clear_enemy_bars()
 		return
 
 	if _state == "playing":
@@ -580,6 +657,7 @@ func _process(delta: float) -> void:
 		for f in _fighters:
 			if f["alive"]: alive += 1
 		_ui.update_hud(_player, alive, _kills, _arena, _fighters, 0.0 if _paused else dt)
+		_ui.update_enemy_bars(_fighters, _cam, _frustum)
 
 func _physics_process(delta: float) -> void:
 	if _state != "playing" or _paused: return
@@ -599,6 +677,10 @@ func _physics_process(delta: float) -> void:
 			_sfx.elimination()
 
 	_frustum.update_from_camera(_cam)
+	if _arena.consume_topology_dirty():
+		_flow.bake_from_arena(_arena)
+		_flow.force_invalidate()
+		_occlusion.bake_from_arena(_arena)
 	_grid.rebuild_dynamic(_fighters, _clones, _golems)
 	_update_player(dt)
 	_update_shared_flow_field(dt)
@@ -606,6 +688,7 @@ func _physics_process(delta: float) -> void:
 	_update_loot()
 	_update_voids(dt)
 	_update_clones_and_golems(dt)
+	_update_titan_effects(dt)
 	_grid.rebuild_dynamic(_fighters, _clones, _golems)
 	_lod.update_entities(_cam.global_position, _fighters, _clones, _golems, dt, _frustum)
 	_update_projectiles(dt)
@@ -644,7 +727,8 @@ func _update_player(dt: float) -> void:
 	var charge_slow := 0.86 if (_charge_active and _charge_level > 0.05) else 1.0
 	var spd := base_spd * (1.22 if float(_player["fly_timer"]) > 0.0 else 1.0) * affect_slow * charge_slow
 	var v: Vector3 = _player["vel"]
-	var accel := 12.0 if move.length_squared() > 0.01 else 9.0
+	var floor_haz := _arena.get_ground_hazard_at(_player["pos"])
+	var accel := (12.0 if move.length_squared() > 0.01 else 9.0) * (0.18 if floor_haz == "ice" else 1.0)
 	v.x = lerpf(v.x, move.x * spd, minf(1.0, dt * accel))
 	v.z = lerpf(v.z, move.z * spd, minf(1.0, dt * accel))
 	var pb: CharacterBody3D = _player["root"]
@@ -664,6 +748,29 @@ func _update_player(dt: float) -> void:
 		_update_player_charge(dt, aim_info)
 	elif _drop_timer <= 0.0 and _auto_fire and bool(aim_info["locked"]) and float(_player["primary_cd"]) <= 0.0:
 		_try_primary(_player)
+
+	# Auto-recharge & re-fire dash while Shift is held (no need to release and re-press!)
+	if Input.is_key_pressed(KEY_SHIFT) and _dash_cd <= 0.0 and _drop_timer <= 0.0:
+		_try_dash(_player)
+
+	# Island of Time zone discovery banners & stormy sea boundary guard
+	if _selected_map == "island_of_time" and _arena.island != null:
+		_surf_warn_cd = maxf(0.0, _surf_warn_cd - dt)
+		var zone_txt := String(_arena.island.call("check_zone_banner", _player["pos"]))
+		if zone_txt != "":
+			_ui.set_banner(zone_txt, 2.2)
+		var pp: Vector3 = _player["pos"]
+		var hdist := Vector2(pp.x, pp.z).length()
+		if (pp.y < -0.55 and float(_player["fly_timer"]) <= 0.0) or hdist > 182.0:
+			var inward := Vector2(-pp.x, -pp.z).normalized()
+			var pv: Vector3 = _player["vel"]
+			pv.x = inward.x * 16.0
+			pv.z = inward.y * 16.0
+			pv.y = maxf(pv.y, 4.5)
+			_player["vel"] = pv
+			if _surf_warn_cd <= 0.0:
+				_surf_warn_cd = 2.0
+				_ui.set_banner("THE STORMY SEA DRIVES YOU BACK!", 1.5)
 
 func _update_fighters(dt: float) -> void:
 	var grav: float = ProjectSettings.get_setting("physics/3d/default_gravity", 24.0)
@@ -714,7 +821,16 @@ func _update_fighters(dt: float) -> void:
 			if f["sky_dropping"]:
 				f["sky_dropping"] = false
 				if in_view: _vfx.shockwave(f["pos"], f["accent"], 7.5, 0.55)
+				_arena.apply_radial_devastation(f["pos"], 5.2, 34.0, _get_char_element(f["id"])["element"], _vfx, null, _fighters)
 		f["was_floor"] = on_floor
+
+		# Elemental Landscape Floor Hazards (Molten Lava Pool burn, Electrified Fissure jolt!)
+		if on_floor and float(f["dim_timer"]) <= 0.0:
+			var f_haz := _arena.get_ground_hazard_at(f["pos"])
+			if f_haz == "lava" and f["id"] != "magma_titan":
+				_apply_damage(f, 8.5 * dt, null, true, Vector3.ZERO, "magma", false)
+			elif f_haz == "lightning":
+				_apply_damage(f, 5.5 * dt, null, true, Vector3.ZERO, "lightning", false)
 
 		f["root"].rotation.y = f["yaw"]
 		f["root"].visible = (f["is_player"] or float(f["dim_timer"]) <= 0.0) and in_view
@@ -908,9 +1024,11 @@ func _update_ai(f: Dictionary, dt: float) -> void:
 	if sep.length_squared() > 0.001:
 		desired = (desired + sep * 0.65).normalized()
 
+	var ai_haz := _arena.get_ground_hazard_at(f["pos"])
+	var ai_acc := 7.0 * (0.20 if ai_haz == "ice" else 1.0)
 	var v: Vector3 = f["vel"]
-	v.x = lerpf(v.x, desired.x * spd, minf(1.0, dt * 7.0))
-	v.z = lerpf(v.z, desired.z * spd, minf(1.0, dt * 7.0))
+	v.x = lerpf(v.x, desired.x * spd, minf(1.0, dt * ai_acc))
+	v.z = lerpf(v.z, desired.z * spd, minf(1.0, dt * ai_acc))
 	f["vel"] = v
 	var has_los: bool = _flow.has_grid_los(f["pos"], target["pos"])
 	var face_dir := desired if (not has_los and desired.length_squared() > 0.01) else (to_t / dist)
@@ -1233,6 +1351,7 @@ func _fire_plasma_attack(f: Dictionary, is_heavy: bool, charge_level := 0.0) -> 
 					if hu["alive"] and hu != f and float(hu["dim_timer"]) <= 0.0:
 						_apply_damage(hu, dmg * 0.55, f, false, dir, String(prof["archetype"]), true)
 						_apply_plasma_affect(hu, prof, f, hit["position"])
+				_arena.apply_attack_impact(hit["collider"], hit["position"], dir, dmg, 4.0 + charge_level * 3.2, String(prof["archetype"]), true, _vfx, _sfx, _fighters)
 				_vfx.play_plasma_blast(hit["position"], dir, prof, 3.8 + charge_level * 3.0, true, charge_level)
 		dmg *= 0.65
 
@@ -1257,10 +1376,11 @@ func _try_heavy(f: Dictionary) -> void:
 
 func _try_dash(f: Dictionary) -> void:
 	if _drop_timer > 0.0 or f.is_empty() or not f["alive"] or (f["is_player"] and _dash_cd > 0.0): return
-	if f["is_player"]: _dash_cd = 4.0
+	if f["is_player"]: _dash_cd = 2.8
 	_trigger_attack_anim(f, "pounce")
+	var d_spd := float((f["cfg"] as Dictionary).get("dash_speed", 36.0))
 	var dir := Vector3(-sin(f["yaw"]), 0, -cos(f["yaw"]))
-	f["vel"] = Vector3(dir.x * 34.0, 2.2, dir.z * 34.0)
+	f["vel"] = Vector3(dir.x * d_spd, 2.2, dir.z * d_spd)
 	_vfx.shockwave(f["pos"], f["accent"], 3.8, 0.35)
 	_vfx.play_effekseer("wind_dash", f["pos"] + Vector3(0, 1.0, 0), dir, 0.62, f["accent"])
 	_vfx.play_effekseer("dash", f["pos"] + Vector3(0, 1.0, 0), dir, 0.65, f["accent"])
@@ -1281,6 +1401,7 @@ func _try_ult(f: Dictionary) -> void:
 	_vfx.shockwave(f["pos"], u_col, 12.0, 0.65)
 	_vfx.play_effekseer(elem["ult_efk"], f["pos"] + Vector3(0, 0.6, 0), Vector3.FORWARD, 0.98, u_col)
 	_vfx.play_effekseer("ring_big", f["pos"] + Vector3(0, 0.5, 0), Vector3.FORWARD, 0.92, u_col)
+	_arena.apply_radial_devastation(f["pos"], 12.5, 72.0 * float(f["damage_boost"]), elem["element"], _vfx, _sfx, _fighters)
 	if f["is_player"]:
 		_sfx.ult(f["id"] == "doom" or f["id"] == "iron_man")
 		_shake = 0.45
@@ -1304,6 +1425,7 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 				_vfx.play_effekseer("ring_big", f["pos"] + Vector3(0, 0.4, 0), Vector3.FORWARD, 1.05, Color(0.15, 0.96, 0.52))
 				_vfx.play_effekseer("lightning_ult", f["pos"] + Vector3(0, 0.8, 0), Vector3.FORWARD, 0.85, Color(0.15, 0.96, 0.52))
 				if f["is_player"]: _sfx.void_pulse()
+				_arena.apply_radial_devastation(f["pos"], 10.0, 62.0, "lightning", _vfx, null, _fighters)
 				_grid.query_fighters_in_radius(f["pos"], 10.0, f, true, _nearby_buf)
 				for o in _nearby_buf:
 					if float(o["dim_timer"]) > 0.0:
@@ -1358,7 +1480,6 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 				cds[4] = 18.0
 				f["inf_shield_timer"] = 7.0
 				f["shield"] = f["max_shield"]
-				_vfx.play_effekseer("barrier", f["pos"] + Vector3(0, 1.2, 0), Vector3.FORWARD, 0.85, Color(0.15, 0.96, 0.52))
 				_ui.set_banner("INFINITE FORCEFIELD ACTIVE!", 1.4)
 				if f["is_player"]: _sfx.shield()
 	elif f["id"] == "empress":
@@ -1407,7 +1528,6 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 				cds[4] = 18.0
 				f["shield_timer"] = 6.0
 				f["shield"] = f["max_shield"]
-				_vfx.play_effekseer("barrier", f["pos"] + Vector3(0, 1.2, 0), Vector3.FORWARD, 0.85, Color(0.78, 0.49, 1.0))
 				if f["is_player"]: _sfx.shield()
 	elif f["id"] == "iron_man":
 		match idx:
@@ -1462,7 +1582,6 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 				f["inf_shield_timer"] = 6.0
 				f["shield"] = f["max_shield"]
 				_vfx.shockwave(f["pos"] + Vector3(0, 0.45, 0), Color(0.22, 0.91, 1.0), 7.8, 0.48)
-				_vfx.play_effekseer("barrier", f["pos"] + Vector3(0, 1.2, 0), Vector3.FORWARD, 0.85, Color(0.22, 0.91, 1.0))
 				if f["is_player"]: _sfx.shield()
 				_ui.set_banner("NANOTECH INFINITE SHIELD!", 1.4)
 	else:
@@ -1474,12 +1593,15 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 		var base := _get_aim_dir(f, safe_c)
 		cds[idx] = float(f["sig_max_cds"][idx])
 		if idx == 4:
-			_trigger_attack_anim(f, "cast")
-			f["shield_timer"] = 6.0
-			f["shield"] = f["max_shield"]
-			_vfx.play_effekseer("barrier", f["pos"] + Vector3(0, 1.2, 0), Vector3.FORWARD, 0.85, col)
-			_vfx.shockwave(f["pos"] + Vector3(0, 0.4, 0), col, 5.5, 0.42)
-			if f["is_player"]: _sfx.shield()
+			if h_id == "magma_titan":
+				_trigger_attack_anim(f, "cast")
+				_spawn_titan_rock_armor(f)
+			else:
+				_trigger_attack_anim(f, "cast")
+				f["shield_timer"] = 6.0
+				f["shield"] = f["max_shield"]
+				_vfx.shockwave(f["pos"] + Vector3(0, 0.4, 0), col, 5.5, 0.42)
+				if f["is_player"]: _sfx.shield()
 		elif h_id == "void_serpent":
 			match idx:
 				0: # VENOM BEAM
@@ -1497,6 +1619,7 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 					_trigger_attack_anim(f, "slam")
 					_vfx.play_effekseer("ring_big", f["pos"] + Vector3(0, 0.5, 0), Vector3.FORWARD, 0.95, col)
 					_vfx.shockwave(f["pos"], col, 10.0, 0.52)
+					_arena.apply_radial_devastation(f["pos"], 10.0, 46.0, "lightning", _vfx, null, _fighters)
 					for o in _fighters:
 						if o["alive"] and o != f and o["pos"].distance_to(f["pos"]) <= 10.0:
 							var pd: Vector3 = (o["pos"] - f["pos"]).normalized()
@@ -1515,6 +1638,7 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 					_trigger_attack_anim(f, "slam" if idx == 0 else "ult")
 					_vfx.play_effekseer("lightning_ult" if idx == 0 else "wind_ult", f["pos"] + Vector3(0, 0.5, 0), Vector3.FORWARD, 0.95, col)
 					_vfx.shockwave(f["pos"], col, 11.5, 0.55)
+					_arena.apply_radial_devastation(f["pos"], 11.5, 56.0 if idx == 0 else 42.0, "lightning", _vfx, null, _fighters)
 					for o in _fighters:
 						if o["alive"] and o != f and o["pos"].distance_to(f["pos"]) <= 11.5:
 							var pd: Vector3 = (o["pos"] - f["pos"]).normalized()
@@ -1555,33 +1679,41 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 					if f["is_player"]: _sfx.heavy(true)
 		elif h_id == "magma_titan":
 			match idx:
-				0, 3: # ERUPT / QUAKE
+				0: # 1. ERUPT — Multiple volcanoes erupt until the floor becomes molten lava (damages enemies, heals Titan)
 					_trigger_attack_anim(f, "slam")
-					_vfx.play_effekseer("fire_ult" if idx == 0 else "ring_big", f["pos"] + Vector3(0, 0.4, 0), Vector3.FORWARD, 0.98, col)
-					_vfx.shockwave(f["pos"], col, 12.0, 0.58)
-					for o in _fighters:
-						if o["alive"] and o != f and o["pos"].distance_to(f["pos"]) <= 12.0:
-							var pd: Vector3 = (o["pos"] - f["pos"]).normalized()
-							_apply_damage(o, 48.0 if idx == 0 else 40.0, f, false, pd, "fire", true)
-					if f["is_player"]: _sfx.explosion(); _shake = maxf(_shake, 0.38); _ui.set_banner("MAGMA ERUPTION!" if idx == 0 else "TITAN QUAKE!", 1.25)
-				1: # LEAP
-					_trigger_attack_anim(f, "pounce")
-					f["vel"] = Vector3(base.x * 32.0, 12.5, base.z * 32.0)
-					_vfx.play_effekseer("fire_burst", f["pos"] + Vector3(0, 0.6, 0), base, 0.78, col)
-					if f["is_player"]: _sfx.dash()
-				2: # METEOR x3
+					_spawn_titan_eruption(f, col)
+					if f["is_player"]:
+						_sfx.explosion()
+						_shake = maxf(_shake, 0.46)
+						_ui.set_banner("VOLCANIC ERUPTION — LAVA FLOOR!", 1.55)
+				1: # 2. ASHES — Dark ash cloud where enemies are slowed/blinded & only Titan senses them
+					_trigger_attack_anim(f, "cast")
+					_spawn_titan_ashes(f, col)
+					if f["is_player"]:
+						_sfx.explosion()
+						_shake = maxf(_shake, 0.22)
+						_ui.set_banner("VOLCANIC ASH — ONLY TITAN SENSES FOES!", 1.5)
+				2: # 3. METEOR — Guaranteed skyfall meteor locked onto targeted enemy
 					_trigger_attack_anim(f, "heavy")
-					for k in [-1, 0, 1]:
-						var d := base.rotated(Vector3.UP, k * 0.2)
-						_spawn_projectile(safe_c + d * 1.25, d * 52.0, 36.0, 0.72, 6.5, col, f, safe_c, f["root"], "fire", true)
-					_vfx.play_effekseer("fire_burst", safe_c + base * 1.0, base, 0.8, col)
-					if f["is_player"]: _sfx.heavy(true)
+					_spawn_titan_meteor(f, safe_c, base, col)
+					if f["is_player"]:
+						_sfx.heavy(true)
+						_shake = maxf(_shake, 0.30)
+						_ui.set_banner("METEOR LOCKED ON TARGET!", 1.35)
+				3: # 4. QUAKE — Tears open the floor in a straight line and erupts fire pillars hitting every enemy in line
+					_trigger_attack_anim(f, "slam")
+					_spawn_titan_quake(f, base, col)
+					if f["is_player"]:
+						_sfx.explosion()
+						_shake = maxf(_shake, 0.42)
+						_ui.set_banner("MAGMA FISSURE QUAKE!", 1.35)
 		elif h_id == "frost_mantis":
 			match idx:
 				0: # FROST NOVA
 					_trigger_attack_anim(f, "cast")
 					_vfx.play_effekseer("ice_ult", f["pos"] + Vector3(0, 0.6, 0), Vector3.FORWARD, 0.92, col)
 					_vfx.shockwave(f["pos"], col, 10.5, 0.52)
+					_arena.apply_radial_devastation(f["pos"], 10.5, 52.0, "ice", _vfx, null, _fighters)
 					for o in _fighters:
 						if o["alive"] and o != f and o["pos"].distance_to(f["pos"]) <= 10.5:
 							var pd: Vector3 = (o["pos"] - f["pos"]).normalized()
@@ -1614,6 +1746,7 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 					_vfx.play_effekseer("fire_burst", f["pos"] + Vector3(0, 1.0, 0), Vector3.FORWARD, 0.82, col)
 					_vfx.play_effekseer("holy", f["pos"] + Vector3(0, 0.8, 0), Vector3.FORWARD, 0.75, col)
 					_vfx.shockwave(f["pos"], col, 9.5, 0.48)
+					_arena.apply_radial_devastation(f["pos"], 9.5, 48.0, "fire", _vfx, null, _fighters)
 					for o in _fighters:
 						if o["alive"] and o != f and o["pos"].distance_to(f["pos"]) <= 9.5:
 							var pd: Vector3 = (o["pos"] - f["pos"]).normalized()
@@ -1635,6 +1768,7 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 					_vfx.play_effekseer("ring_big", f["pos"] + Vector3(0, 0.5, 0), Vector3.FORWARD, 0.95, col)
 					_vfx.play_effekseer("fire_ult", f["pos"] + Vector3(0, 0.6, 0), Vector3.FORWARD, 0.85, col)
 					_vfx.shockwave(f["pos"], col, 11.0, 0.55)
+					_arena.apply_radial_devastation(f["pos"], 11.0, 56.0, "fire", _vfx, null, _fighters)
 					for o in _fighters:
 						if o["alive"] and o != f and o["pos"].distance_to(f["pos"]) <= 11.0:
 							var pd: Vector3 = (o["pos"] - f["pos"]).normalized()
@@ -1911,17 +2045,30 @@ func _spawn_projectile(pos: Vector3, vel: Vector3, dmg: float, radius: float, sp
 func _move_character_ccd(body: CharacterBody3D, vel: Vector3, dt: float) -> Vector3:
 	var step_dist := (vel * dt).length()
 	var substeps := clampi(int(ceil(step_dist / 0.34)), 1, 6)
+	var out_v := vel
 	if substeps <= 1:
 		body.velocity = vel
 		body.move_and_slide()
-		return body.velocity
-	var cur_v := vel
-	var inv_sub := 1.0 / float(substeps)
-	for _s in range(substeps):
-		body.velocity = cur_v * inv_sub
-		body.move_and_slide()
-		cur_v = body.velocity * float(substeps)
-	return cur_v
+		out_v = body.velocity
+	else:
+		var cur_v := vel
+		var inv_sub := 1.0 / float(substeps)
+		for _s in range(substeps):
+			body.velocity = cur_v * inv_sub
+			body.move_and_slide()
+			cur_v = body.velocity * float(substeps)
+		out_v = cur_v
+	# Physically shove dynamic Jolt RigidBody3D Citadel crates & monolith blocks on contact!
+	var sc_n := body.get_slide_collision_count()
+	if sc_n > 0:
+		var push_spd := Vector2(vel.x, vel.z).length()
+		if push_spd > 1.5:
+			for ci in range(sc_n):
+				var kc := body.get_slide_collision(ci)
+				var col_o := kc.get_collider()
+				if col_o is RigidBody3D:
+					(col_o as RigidBody3D).apply_central_impulse(-kc.get_normal() * clampf(push_spd * 5.5, 18.0, 220.0))
+	return out_v
 
 # Continuous Collision Detection (CCD) Volumetric Swept-Sphere + Centerline Raycast:
 # Sweeps a real 3D SphereShape3D along [from_pos -> to_pos] with automatic sub-segmentation,
@@ -2056,6 +2203,7 @@ func _update_projectiles(dt: float) -> void:
 		var next_pos: Vector3 = prev_pos + vel_v * dt
 		var hit := float(p["life"]) <= 0.0
 		var hit_pos := next_pos
+		var hit_col: Object = null
 		var cid := String(p.get("char_id", "doom"))
 		var prof := VFXManager.get_plasma_profile(cid)
 		var p_elem := String(p.get("element", "spatial"))
@@ -2068,8 +2216,8 @@ func _update_projectiles(dt: float) -> void:
 			if not res.is_empty():
 				hit = true
 				hit_pos = res["position"]
-				var col_obj = res["collider"]
-				var hit_entry: Dictionary = _grid.resolve_collider(col_obj)
+				hit_col = res["collider"]
+				var hit_entry: Dictionary = _grid.resolve_collider(hit_col)
 				if not hit_entry.is_empty():
 					var hu: Dictionary = hit_entry["unit"]
 					if bool(hit_entry["is_fighter"]):
@@ -2083,6 +2231,9 @@ func _update_projectiles(dt: float) -> void:
 		p["pos"] = hit_pos
 		if hit:
 			var sp: float = p["splash"]
+			# Jolt Destructible & Elemental Arena Impact (cracks/melts/freezes/electrifies walls, props & floor!)
+			if hit_col != null or sp > 0.0:
+				_arena.apply_attack_impact(hit_col, hit_pos, p_dir, float(p["dmg"]), sp, p_elem, p_hvy, _vfx, _sfx, _fighters)
 			var fx_vis := bool(_frustum.is_sphere_visible(hit_pos, maxf(2.6, sp + 1.8)))
 			if sp > 0.0:
 				_sfx.explosion()
@@ -2238,6 +2389,9 @@ func _apply_damage(victim: Dictionary, amount: float, attacker, from_storm: bool
 	# Astral Stalker Phase-Rift Affect vulnerability (+22% incoming hit damage!)
 	if not from_storm and float(victim.get("affect_timer", 0.0)) > 0.0 and String(victim.get("affect_type", "")) == "phase":
 		amount *= 1.22
+	# Magma Titan Black Rock Armor damage reduction (45% incoming hit reduction!)
+	if not from_storm and float(victim.get("rock_armor_timer", 0.0)) > 0.0:
+		amount *= 0.55
 	var atk_col: Color = attacker["accent"] if (attacker != null and attacker is Dictionary and attacker.has("accent")) else Color(1.0, 0.85, 0.4)
 	var impact_pos: Vector3 = victim["pos"] + Vector3(0, 1.35, 0)
 	if float(victim["inf_shield_timer"]) > 0.0 and not from_storm:
@@ -2406,3 +2560,592 @@ func _compute_mesh_aabb(node: Node, xf: Transform3D) -> AABB:
 			result = result.merge(cb) if has_any else cb
 			has_any = true
 	return result
+
+# ---------- Magma Titan Bespoke Powers (Erupt / Ashes / Meteor / Quake / Rock Armor) ----------
+
+func _init_titan_assets() -> void:
+	_titan_volcano_mat = _pbr.build_volcano_pbr_material()
+	_titan_lava_mat = _pbr.build_molten_lava_pbr_material()
+	_titan_meteor_mat = _pbr.build_meteor_pbr_material()
+	_titan_armor_mat = _pbr.build_black_rock_armor_pbr_material()
+
+	_titan_ash_mat = StandardMaterial3D.new()
+	_titan_ash_mat.albedo_color = Color(0.11, 0.10, 0.12, 0.72)
+	_titan_ash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_titan_ash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_titan_ash_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	_titan_ring_mat = StandardMaterial3D.new()
+	_titan_ring_mat.albedo_color = Color(1.0, 0.38, 0.04, 0.95)
+	_titan_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_titan_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_titan_ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+
+	_titan_marker_mat = StandardMaterial3D.new()
+	_titan_marker_mat.albedo_color = Color(1.0, 0.22, 0.04, 0.92)
+	_titan_marker_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_titan_marker_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_titan_marker_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+
+	_titan_fire_pillar_mat = StandardMaterial3D.new()
+	_titan_fire_pillar_mat.albedo_color = Color(1.0, 0.40, 0.05, 0.88)
+	_titan_fire_pillar_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_titan_fire_pillar_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_titan_fire_pillar_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+
+	_titan_pool_mesh = CylinderMesh.new()
+	_titan_pool_mesh.top_radius = 1.0
+	_titan_pool_mesh.bottom_radius = 1.0
+	_titan_pool_mesh.height = 0.14
+	_titan_pool_mesh.radial_segments = 28
+
+	_titan_cone_mesh = CylinderMesh.new()
+	_titan_cone_mesh.top_radius = 0.85
+	_titan_cone_mesh.bottom_radius = 2.9
+	_titan_cone_mesh.height = 4.2
+	_titan_cone_mesh.radial_segments = 14
+
+	_titan_crater_mesh = CylinderMesh.new()
+	_titan_crater_mesh.top_radius = 0.82
+	_titan_crater_mesh.bottom_radius = 0.65
+	_titan_crater_mesh.height = 0.35
+	_titan_crater_mesh.radial_segments = 14
+
+	_titan_ash_disc_mesh = CylinderMesh.new()
+	_titan_ash_disc_mesh.top_radius = 16.0
+	_titan_ash_disc_mesh.bottom_radius = 16.5
+	_titan_ash_disc_mesh.height = 4.6
+	_titan_ash_disc_mesh.radial_segments = 24
+
+	_titan_sense_ring_mesh = TorusMesh.new()
+	_titan_sense_ring_mesh.inner_radius = 0.85
+	_titan_sense_ring_mesh.outer_radius = 1.05
+	_titan_sense_ring_mesh.rings = 20
+	_titan_sense_ring_mesh.ring_segments = 6
+
+	_titan_marker_mesh = TorusMesh.new()
+	_titan_marker_mesh.inner_radius = 2.6
+	_titan_marker_mesh.outer_radius = 3.1
+	_titan_marker_mesh.rings = 28
+	_titan_marker_mesh.ring_segments = 6
+
+	_titan_meteor_mesh = SphereMesh.new()
+	_titan_meteor_mesh.radius = 1.95
+	_titan_meteor_mesh.height = 3.9
+	_titan_meteor_mesh.radial_segments = 14
+	_titan_meteor_mesh.rings = 10
+
+	_titan_meteor_chunk_mesh = BoxMesh.new()
+	_titan_meteor_chunk_mesh.size = Vector3(1.85, 1.55, 1.75)
+
+	_titan_quake_pillar_mesh = CylinderMesh.new()
+	_titan_quake_pillar_mesh.top_radius = 0.25
+	_titan_quake_pillar_mesh.bottom_radius = 1.05
+	_titan_quake_pillar_mesh.height = 6.2
+	_titan_quake_pillar_mesh.radial_segments = 10
+
+	_titan_quake_slab_mesh = BoxMesh.new()
+	_titan_quake_slab_mesh.size = Vector3(2.8, 0.14, 2.35)
+
+	_titan_armor_box_mesh = BoxMesh.new()
+	_titan_armor_box_mesh.size = Vector3(1.15, 1.55, 0.62)
+
+func _find_targeted_enemy(owner: Dictionary, origin: Vector3, aim_dir: Vector3) -> Dictionary:
+	var best: Dictionary = {}
+	var best_score := 1e9
+	var d_norm := aim_dir.normalized()
+	for o in _fighters:
+		if not bool(o["alive"]) or o == owner or float(o["dim_timer"]) > 0.0:
+			continue
+		var to_e: Vector3 = (o["pos"] + Vector3(0.0, 1.4, 0.0)) - origin
+		var dist := to_e.length()
+		if dist < 0.1:
+			continue
+		var dot := d_norm.dot(to_e / dist)
+		# Strongly prefer enemies near the crosshair, falling back to nearest alive enemy
+		var score := dist * (1.25 - clampf(dot, -1.0, 1.0))
+		if score < best_score:
+			best_score = score
+			best = o
+	return best
+
+func _spawn_titan_eruption(owner: Dictionary, col: Color) -> void:
+	var root := Node3D.new()
+	var center: Vector3 = owner["pos"]
+	var gy := _arena.get_ground_height(center.x, center.z)
+	root.position = Vector3(center.x, gy, center.z)
+	add_child(root)
+
+	var pool := MeshInstance3D.new()
+	pool.mesh = _titan_pool_mesh
+	pool.material_override = _titan_lava_mat
+	pool.position.y = 0.05
+	pool.scale = Vector3(1.8, 1.0, 1.8)
+	root.add_child(pool)
+
+	# Spawn 5 erupting PBR basalt volcanoes in a ring around Magma Titan
+	var volcano_pos: Array[Vector3] = []
+	var count := 5
+	for i in range(count):
+		var ang := TAU * float(i) / float(count) + randf_range(-0.22, 0.22)
+		var rad := randf_range(7.0, 12.5)
+		var local_p := Vector3(cos(ang) * rad, 0.0, sin(ang) * rad)
+		var v_node := Node3D.new()
+		v_node.position = Vector3(local_p.x, -2.5, local_p.z)
+
+		var cone := MeshInstance3D.new()
+		cone.mesh = _titan_cone_mesh
+		cone.material_override = _titan_volcano_mat
+		cone.position.y = 2.1
+		v_node.add_child(cone)
+
+		var crater := MeshInstance3D.new()
+		crater.mesh = _titan_crater_mesh
+		crater.material_override = _titan_lava_mat
+		crater.position.y = 4.1
+		v_node.add_child(crater)
+
+		root.add_child(v_node)
+		volcano_pos.append(local_p)
+
+	_vfx.shockwave(center + Vector3(0, 0.2, 0), col, 14.0, 0.55)
+	_vfx.play_effekseer("fire_ult", center + Vector3(0, 0.6, 0), Vector3.FORWARD, 1.0, col)
+	_arena.apply_radial_devastation(center, 15.0, 62.0, "magma", _vfx, null, _fighters)
+	_titan_eruptions.append({
+		"owner": owner,
+		"root": root,
+		"pool": pool,
+		"volcano_pos": volcano_pos,
+		"center": Vector3(center.x, gy, center.z),
+		"radius": 18.0,
+		"cur_radius": 2.0,
+		"life": 9.5,
+		"max_life": 9.5,
+		"erupt_accum": 0.0,
+		"tick_accum": 0.0,
+		"color": col
+	})
+
+func _spawn_titan_ashes(owner: Dictionary, col: Color) -> void:
+	var root := Node3D.new()
+	var center: Vector3 = owner["pos"]
+	var gy := _arena.get_ground_height(center.x, center.z)
+	root.position = Vector3(center.x, gy, center.z)
+	add_child(root)
+
+	var ash_mat := _titan_ash_mat.duplicate() as StandardMaterial3D
+
+	# Low billowing dark ash cloud ring covering the zone
+	var cloud := MeshInstance3D.new()
+	cloud.mesh = _titan_ash_disc_mesh
+	cloud.material_override = ash_mat
+	cloud.position.y = 2.1
+	root.add_child(cloud)
+
+	var sense_rings: Dictionary = {}
+
+	_vfx.shockwave(center + Vector3(0, 0.25, 0), Color(0.32, 0.24, 0.22), 16.0, 0.55)
+	_titan_ashes.append({
+		"owner": owner,
+		"root": root,
+		"cloud": cloud,
+		"ash_mat": ash_mat,
+		"ring_mesh": _titan_sense_ring_mesh,
+		"ring_mat": _titan_ring_mat,
+		"sense_rings": sense_rings,
+		"center": Vector3(center.x, gy, center.z),
+		"radius": 16.0,
+		"life": 8.0,
+		"max_life": 8.0,
+		"puff_accum": 0.0,
+		"color": col
+	})
+
+func _spawn_titan_meteor(owner: Dictionary, origin: Vector3, aim_dir: Vector3, col: Color) -> void:
+	var target := _find_targeted_enemy(owner, origin, aim_dir)
+	var land_pos: Vector3 = (owner["pos"] + Vector3(aim_dir.x, 0.0, aim_dir.z).normalized() * 14.0)
+	if not target.is_empty():
+		land_pos = target["pos"]
+	var land_y := _arena.get_ground_height(land_pos.x, land_pos.z)
+	land_pos.y = land_y
+
+	var root := Node3D.new()
+	add_child(root)
+
+	# Fiery target lock ring on the ground
+	var marker := MeshInstance3D.new()
+	marker.mesh = _titan_marker_mesh
+	marker.material_override = _titan_marker_mat
+	marker.position = Vector3(land_pos.x, land_y + 0.14, land_pos.z)
+	root.add_child(marker)
+
+	# Rugged 3D PBR Meteor boulder (volcanic rock core + 3 craggy chunks with magma cracks)
+	var rock_root := Node3D.new()
+	rock_root.position = Vector3(land_pos.x, land_y + 34.0, land_pos.z)
+
+	var core_rock := MeshInstance3D.new()
+	core_rock.mesh = _titan_meteor_mesh
+	core_rock.material_override = _titan_meteor_mat
+	rock_root.add_child(core_rock)
+
+	var chunk_offsets := [
+		Vector3(1.15, 0.55, 0.45),
+		Vector3(-1.05, -0.35, 0.72),
+		Vector3(0.25, -0.75, -1.15)
+	]
+	var chunk_rots := [
+		Vector3(0.45, 0.90, 0.30),
+		Vector3(-0.60, 0.35, 0.80),
+		Vector3(0.75, -0.55, -0.40)
+	]
+	for k in range(chunk_offsets.size()):
+		var ch := MeshInstance3D.new()
+		ch.mesh = _titan_meteor_chunk_mesh
+		ch.material_override = _titan_meteor_mat
+		ch.position = chunk_offsets[k]
+		ch.rotation = chunk_rots[k]
+		rock_root.add_child(ch)
+
+	root.add_child(rock_root)
+
+	_titan_meteors.append({
+		"owner": owner,
+		"target": target,
+		"root": root,
+		"rock": rock_root,
+		"marker": marker,
+		"land_pos": land_pos,
+		"pos": Vector3(land_pos.x, land_y + 34.0, land_pos.z),
+		"speed": 74.0,
+		"trail_accum": 0.0,
+		"color": col
+	})
+
+func _spawn_titan_quake(owner: Dictionary, aim_dir: Vector3, col: Color) -> void:
+	var dir := Vector3(aim_dir.x, 0.0, aim_dir.z)
+	if dir.length_squared() < 0.001:
+		dir = Vector3(-sin(float(owner["yaw"])), 0.0, -cos(float(owner["yaw"])))
+	dir = dir.normalized()
+
+	var root := Node3D.new()
+	add_child(root)
+
+	_titan_quakes.append({
+		"owner": owner,
+		"root": root,
+		"start_pos": Vector3(owner["pos"].x, 0.0, owner["pos"].z) + dir * 2.2,
+		"dir": dir,
+		"yaw": atan2(dir.x, dir.z),
+		"step": 0,
+		"max_steps": 14,
+		"step_dist": 2.0,
+		"step_accum": 0.0,
+		"life": 1.6,
+		"hit_ids": {},
+		"pillars": [],
+		"color": col
+	})
+
+func _spawn_titan_rock_armor(owner: Dictionary) -> void:
+	# Refresh existing rock armor if already active
+	for a in _titan_armors:
+		if a["owner"] == owner:
+			a["life"] = 7.5
+			owner["rock_armor_timer"] = 7.5
+			owner["shield_timer"] = 7.5
+			owner["shield"] = owner["max_shield"]
+			if owner["is_player"]:
+				_sfx.shield()
+				_ui.set_banner("BLACK ROCK ARMOR REINFORCED!", 1.3)
+			return
+
+	var body: Node3D = owner["root"]
+	var armor_root := Node3D.new()
+	armor_root.name = "TitanRockArmor"
+	body.add_child(armor_root)
+
+	var plates: Array[Node3D] = []
+	var plate_count := 8
+	for i in range(plate_count):
+		var ang := TAU * float(i) / float(plate_count)
+		var p := MeshInstance3D.new()
+		p.mesh = _titan_armor_box_mesh
+		p.material_override = _titan_armor_mat
+		var y_off := 2.4 + (0.9 if (i % 2 == 0) else -0.5)
+		p.position = Vector3(cos(ang) * 1.9, y_off, sin(ang) * 1.9)
+		p.rotation = Vector3(randf_range(-0.25, 0.25), -ang + PI * 0.5, randf_range(-0.2, 0.2))
+		armor_root.add_child(p)
+		plates.append(p)
+
+	owner["rock_armor_timer"] = 7.5
+	owner["shield_timer"] = 7.5
+	owner["shield"] = owner["max_shield"]
+	_vfx.shockwave(owner["pos"] + Vector3(0, 0.4, 0), Color(0.28, 0.22, 0.20), 6.5, 0.45)
+	if owner["is_player"]:
+		_sfx.shield()
+		_ui.set_banner("BLACK ROCK ARMOR ENGAGED!", 1.45)
+
+	_titan_armors.append({
+		"owner": owner,
+		"root": armor_root,
+		"plates": plates,
+		"life": 7.5
+	})
+
+func _update_titan_effects(dt: float) -> void:
+	# Animate flowing molten lava PBR texture when any eruption or quake is active
+	if _titan_lava_mat != null and (not _titan_eruptions.is_empty() or not _titan_quakes.is_empty()):
+		_titan_lava_mat.uv1_offset += Vector3(dt * 0.14, dt * 0.09, 0.0)
+
+	# Clear transient ash-sense flags before refreshing
+	for f in _fighters:
+		f["sensed_in_ash"] = false
+		if float(f.get("rock_armor_timer", 0.0)) > 0.0:
+			f["rock_armor_timer"] = maxf(0.0, float(f["rock_armor_timer"]) - dt)
+
+	# 1. ERUPT — Expanding opaque molten lava PBR floor + erupting volcanoes
+	for i in range(_titan_eruptions.size() - 1, -1, -1):
+		var e: Dictionary = _titan_eruptions[i]
+		e["life"] = float(e["life"]) - dt
+		var root: Node3D = e["root"]
+		if float(e["life"]) <= 0.0 or not is_instance_valid(root):
+			if is_instance_valid(root): root.queue_free()
+			_titan_eruptions.remove_at(i)
+			continue
+		var age := float(e["max_life"]) - float(e["life"])
+		var grow := clampf(age / 0.85, 0.0, 1.0)
+		var cur_r := lerpf(2.0, float(e["radius"]), 1.0 - pow(1.0 - grow, 2.5))
+		e["cur_radius"] = cur_r
+		var pool: MeshInstance3D = e["pool"]
+		var exit_t := clampf(float(e["life"]) / 1.0, 0.0, 1.0)
+		pool.scale = Vector3(cur_r, 1.0, cur_r)
+		pool.position.y = lerpf(-0.22, 0.05, exit_t)
+
+		# Rise volcanoes out of the ground quickly (0.42s) and sink cleanly in the last 1.0s
+		var rise_y := lerpf(-2.5, 0.0, clampf(age / 0.42, 0.0, 1.0)) if float(e["life"]) > 1.0 else lerpf(-4.2, 0.0, exit_t)
+		for ci in range(1, root.get_child_count()):
+			var vn := root.get_child(ci) as Node3D
+			vn.position.y = rise_y
+
+		# Periodic volcano lava spurts
+		e["erupt_accum"] = float(e["erupt_accum"]) + dt
+		if float(e["erupt_accum"]) >= 0.45:
+			e["erupt_accum"] = 0.0
+			var vpos_list: Array = e["volcano_pos"]
+			var vp_local: Vector3 = vpos_list[randi() % vpos_list.size()]
+			var vp_world: Vector3 = (e["center"] as Vector3) + vp_local + Vector3(0.0, 4.2, 0.0)
+			_vfx.play_effekseer("fire_burst", vp_world, Vector3.UP, 0.72, e["color"])
+			_vfx.burst(vp_world, e["color"], true)
+
+		# Lava damage to enemies + heal Magma Titan!
+		e["tick_accum"] = float(e["tick_accum"]) + dt
+		if float(e["tick_accum"]) >= 0.40:
+			e["tick_accum"] = 0.0
+			var owner: Dictionary = e["owner"]
+			var c: Vector3 = e["center"]
+			var burned_any := false
+			for f in _fighters:
+				if not bool(f["alive"]): continue
+				var dist := Vector2(float(f["pos"].x) - c.x, float(f["pos"].z) - c.z).length()
+				if dist <= cur_r:
+					if f == owner:
+						# Titan restores health standing on molten lava!
+						f["hp"] = minf(float(f["max_hp"]), float(f["hp"]) + 6.5)
+					else:
+						_apply_damage(f, 8.5, owner, false, Vector3.ZERO, "magma", false)
+						burned_any = true
+			if burned_any and not owner.is_empty() and bool(owner["alive"]):
+				owner["hp"] = minf(float(owner["max_hp"]), float(owner["hp"]) + 4.0)
+
+	# 2. ASHES — Dark ash cloud + Titan-only enemy sensing
+	for i in range(_titan_ashes.size() - 1, -1, -1):
+		var a: Dictionary = _titan_ashes[i]
+		a["life"] = float(a["life"]) - dt
+		var root: Node3D = a["root"]
+		if float(a["life"]) <= 0.0 or not is_instance_valid(root):
+			if is_instance_valid(root): root.queue_free()
+			_titan_ashes.remove_at(i)
+			continue
+		var fade := clampf(float(a["life"]) / 1.4, 0.0, 1.0)
+		(a["ash_mat"] as StandardMaterial3D).albedo_color = Color(0.11, 0.10, 0.12, 0.72 * fade)
+
+		a["puff_accum"] = float(a["puff_accum"]) + dt
+		if float(a["puff_accum"]) >= 0.45:
+			a["puff_accum"] = 0.0
+			var c: Vector3 = a["center"]
+			var rp := c + Vector3(randf_range(-10.0, 10.0), 1.4, randf_range(-10.0, 10.0))
+			_vfx.footstep_dust(rp, Color(0.20, 0.18, 0.22))
+
+		var owner: Dictionary = a["owner"]
+		var is_player_titan := (not owner.is_empty() and bool(owner["is_player"]))
+		var rings: Dictionary = a["sense_rings"]
+		var c: Vector3 = a["center"]
+		var rad := float(a["radius"])
+		var active_ids := {}
+		for f in _fighters:
+			if not bool(f["alive"]) or f == owner: continue
+			var dist := Vector2(float(f["pos"].x) - c.x, float(f["pos"].z) - c.z).length()
+			if dist <= rad:
+				# Slow enemies in thick ash
+				var v: Vector3 = f["vel"]
+				v.x *= maxf(0.0, 1.0 - dt * 1.4)
+				v.z *= maxf(0.0, 1.0 - dt * 1.4)
+				f["vel"] = v
+				if is_player_titan:
+					f["sensed_in_ash"] = true
+					var fid := (f["root"] as Object).get_instance_id()
+					active_ids[fid] = true
+					var rm: MeshInstance3D = rings.get(fid, null)
+					if rm == null:
+						rm = MeshInstance3D.new()
+						rm.mesh = a["ring_mesh"]
+						rm.material_override = a["ring_mat"]
+						root.add_child(rm)
+						rings[fid] = rm
+					rm.visible = true
+					rm.global_position = Vector3(f["pos"].x, float(f["pos"].y) + 0.18, f["pos"].z)
+					rm.scale = Vector3.ONE * (1.2 + sin(_elapsed * 7.0) * 0.15)
+		for fid in rings.keys():
+			if not active_ids.has(fid):
+				(rings[fid] as MeshInstance3D).visible = false
+
+	# 3. METEOR — Fast guaranteed PBR boulder skyfall homing onto targeted enemy
+	for i in range(_titan_meteors.size() - 1, -1, -1):
+		var m: Dictionary = _titan_meteors[i]
+		var root: Node3D = m["root"]
+		if not is_instance_valid(root):
+			_titan_meteors.remove_at(i)
+			continue
+		var tgt: Dictionary = m["target"]
+		var land: Vector3 = m["land_pos"]
+		if not tgt.is_empty() and bool(tgt["alive"]):
+			var ty := _arena.get_ground_height(tgt["pos"].x, tgt["pos"].z)
+			land = Vector3(tgt["pos"].x, ty, tgt["pos"].z)
+			m["land_pos"] = land
+		var marker: MeshInstance3D = m["marker"]
+		marker.global_position = Vector3(land.x, land.y + 0.14, land.z)
+		marker.scale = Vector3.ONE * (0.95 + sin(_elapsed * 12.0) * 0.12)
+
+		var pos: Vector3 = m["pos"]
+		pos.x = lerpf(pos.x, land.x, minf(1.0, dt * 12.0))
+		pos.z = lerpf(pos.z, land.z, minf(1.0, dt * 12.0))
+		pos.y -= float(m["speed"]) * dt
+		m["pos"] = pos
+		var rock: Node3D = m["rock"]
+		rock.global_position = pos
+		rock.rotate_x(dt * 5.2)
+		rock.rotate_z(dt * 3.8)
+
+		m["trail_accum"] = float(m["trail_accum"]) + dt
+		if float(m["trail_accum"]) >= 0.04:
+			m["trail_accum"] = 0.0
+			_vfx.burst(pos, m["color"], false)
+
+		if pos.y <= land.y + 0.8:
+			var owner: Dictionary = m["owner"]
+			var impact := Vector3(land.x, land.y + 0.5, land.z)
+			_vfx.play_effekseer("fire_ult", impact, Vector3.UP, 1.05, m["color"])
+			_vfx.shockwave(impact, m["color"], 9.5, 0.5)
+			_vfx.burst(impact, m["color"], true)
+			_sfx.explosion()
+			_shake = maxf(_shake, 0.52)
+			_arena.apply_radial_devastation(impact, 9.5, 85.0, "magma", _vfx, null, _fighters)
+			# Guaranteed direct hit on targeted enemy!
+			if not tgt.is_empty() and bool(tgt["alive"]) and tgt != owner:
+				_apply_damage(tgt, 68.0, owner, false, Vector3(0.0, 1.0, 0.0), "magma", true)
+			# Splash damage around impact
+			for f in _fighters:
+				if not bool(f["alive"]) or f == owner or f == tgt: continue
+				if f["pos"].distance_to(impact) <= 7.5:
+					var pd: Vector3 = (f["pos"] - impact).normalized()
+					_apply_damage(f, 36.0, owner, false, pd, "magma", true)
+			root.queue_free()
+			_titan_meteors.remove_at(i)
+
+	# 4. QUAKE — Fast straight-line molten PBR ground fissure + erupting fire pillars
+	for i in range(_titan_quakes.size() - 1, -1, -1):
+		var q: Dictionary = _titan_quakes[i]
+		var root: Node3D = q["root"]
+		if not is_instance_valid(root):
+			_titan_quakes.remove_at(i)
+			continue
+		q["life"] = float(q["life"]) - dt
+		if int(q["step"]) < int(q["max_steps"]):
+			q["step_accum"] = float(q["step_accum"]) + dt
+			if float(q["step_accum"]) >= 0.025:
+				q["step_accum"] = 0.0
+				var st := int(q["step"])
+				q["step"] = st + 1
+				var sp: Vector3 = (q["start_pos"] as Vector3) + (q["dir"] as Vector3) * (float(st) * float(q["step_dist"]))
+				sp.y = _arena.get_ground_height(sp.x, sp.z)
+
+				# Molten PBR ground fissure slab
+				var slab := MeshInstance3D.new()
+				slab.mesh = _titan_quake_slab_mesh
+				slab.material_override = _titan_lava_mat
+				slab.position = Vector3(sp.x, sp.y + 0.06, sp.z)
+				slab.rotation.y = float(q["yaw"])
+				root.add_child(slab)
+
+				# Vertical fire pillar erupting from ground
+				var pillar := MeshInstance3D.new()
+				pillar.mesh = _titan_quake_pillar_mesh
+				pillar.material_override = _titan_fire_pillar_mat
+				pillar.position = Vector3(sp.x, sp.y + 2.8, sp.z)
+				root.add_child(pillar)
+				(q["pillars"] as Array).append({"mesh": pillar, "slab": slab})
+
+				_vfx.play_effekseer("fire_burst", sp + Vector3(0, 0.4, 0), Vector3.UP, 0.68, q["color"])
+				_vfx.shockwave(sp + Vector3(0, 0.15, 0), q["color"], 3.4, 0.28)
+				_arena.apply_radial_devastation(sp, 3.8, 42.0, "magma", _vfx, null, _fighters)
+
+				var owner: Dictionary = q["owner"]
+				var hits: Dictionary = q["hit_ids"]
+				for f in _fighters:
+					if not bool(f["alive"]) or f == owner: continue
+					var fid := (f["root"] as Object).get_instance_id()
+					if hits.has(fid): continue
+					if Vector2(float(f["pos"].x) - sp.x, float(f["pos"].z) - sp.z).length() <= 3.1:
+						hits[fid] = true
+						var push: Vector3 = (q["dir"] as Vector3) + Vector3(0.0, 0.65, 0.0)
+						_apply_damage(f, 52.0, owner, false, push.normalized(), "magma", true)
+						f["vel"] += Vector3((q["dir"] as Vector3).x * 12.0, 9.0, (q["dir"] as Vector3).z * 12.0)
+		else:
+			var fade := clampf(float(q["life"]) / 0.85, 0.0, 1.0)
+			for p in q["pillars"]:
+				var pm_mesh: MeshInstance3D = p["mesh"]
+				pm_mesh.scale = Vector3(maxf(0.05, fade), maxf(0.05, fade), maxf(0.05, fade))
+				var slab_mesh: MeshInstance3D = p["slab"]
+				slab_mesh.position.y -= dt * 0.35
+		if float(q["life"]) <= 0.0:
+			root.queue_free()
+			_titan_quakes.remove_at(i)
+
+	# 5. ROCK ARMOR — Orbiting black obsidian/basalt PBR armor plates protecting Magma Titan
+	for i in range(_titan_armors.size() - 1, -1, -1):
+		var a: Dictionary = _titan_armors[i]
+		a["life"] = float(a["life"]) - dt
+		var root: Node3D = a["root"]
+		var owner: Dictionary = a["owner"]
+		if float(a["life"]) <= 0.0 or owner.is_empty() or not bool(owner["alive"]) or not is_instance_valid(root):
+			if is_instance_valid(root): root.queue_free()
+			_titan_armors.remove_at(i)
+			continue
+		root.rotate_y(dt * 0.85)
+
+func _clear_titan_effects() -> void:
+	for e in _titan_eruptions:
+		if is_instance_valid(e["root"]): (e["root"] as Node).queue_free()
+	_titan_eruptions.clear()
+	for a in _titan_ashes:
+		if is_instance_valid(a["root"]): (a["root"] as Node).queue_free()
+	_titan_ashes.clear()
+	for m in _titan_meteors:
+		if is_instance_valid(m["root"]): (m["root"] as Node).queue_free()
+	_titan_meteors.clear()
+	for q in _titan_quakes:
+		if is_instance_valid(q["root"]): (q["root"] as Node).queue_free()
+	_titan_quakes.clear()
+	for ar in _titan_armors:
+		if is_instance_valid(ar["root"]): (ar["root"] as Node).queue_free()
+	_titan_armors.clear()

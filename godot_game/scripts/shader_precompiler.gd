@@ -12,6 +12,7 @@ signal precompile_completed(total_compiled: int)
 const FORCEFIELD_SHADER := preload("res://shaders/forcefield.gdshader")
 const VOID_DOME_SHADER := preload("res://shaders/void_dome.gdshader")
 const STORM_WALL_SHADER := preload("res://shaders/storm_wall.gdshader")
+const DESTRUCTIBLE_ARENA_SHADER := preload("res://shaders/destructible_arena.gdshader")
 const VATBakerScript := preload("res://scripts/vat_baker.gd")
 
 var _host: Node3D
@@ -174,18 +175,21 @@ func _warm_custom_gdshaders() -> void:
 	storm_mat.shader = STORM_WALL_SHADER
 	_add_quad_or_sphere(storm_mat, Vector3(0.9, 0.4, 0.0), false, false)
 
+	var dest_mat := _pbr.build_destructible_arena_material("pillar")
+	_add_quad_or_sphere(dest_mat, Vector3(0.0, -0.35, 0.0), true, true)
+
 # Step 1: Every PBRLibrary & WFCArena StandardMaterial3D permutation
 func _warm_citadel_and_loot_materials() -> void:
 	var mats: Array[Material] = [
-		_pbr.build_arena_stone_material(Vector3(24, 24, 1)),
+		_pbr.build_arena_stone_material(),
 		_pbr.build_pillar_stone_material(),
 		_pbr.build_forged_metal_material(),
+		_pbr.build_walkway_pbr_material(),
+		_pbr.build_volcano_pbr_material(),
+		_pbr.build_molten_lava_pbr_material(),
+		_pbr.build_meteor_pbr_material(),
+		_pbr.build_black_rock_armor_pbr_material(),
 	]
-	var walkway := _pbr.build_arena_stone_material(Vector3(2, 4, 1))
-	walkway.albedo_color = Color(0.55, 0.62, 0.78)
-	walkway.roughness = 0.58
-	walkway.metallic = 0.30
-	mats.append(walkway)
 
 	# Opaque unshaded emissive (aura rings, loot cores, crystals)
 	var glow_opaque := StandardMaterial3D.new()
@@ -354,6 +358,8 @@ func _warm_roster_creatures() -> void:
 		var row := float(idx / 4) * 0.75 - 0.45
 		inst.position = Vector3(col * 0.62, row, 0.0)
 		_stage_root.add_child(inst)
+		if cid in ["iron_man", "void_serpent", "iron_gorgon", "astral_stalker", "magma_titan", "frost_mantis", "rune_chimera"]:
+			_pbr.apply_character_pbr(inst, cid, false)
 		_compiled_count += maxi(1, _count_meshes(inst))
 		idx += 1
 

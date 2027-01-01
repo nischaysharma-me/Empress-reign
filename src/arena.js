@@ -24,6 +24,9 @@ export class Arena {
     this.crystalInstances = []; // { instMesh, index, x, z, baseY, phase }
     this.archGroup = new THREE.Group();
     this.scene.add(this.archGroup);
+    this.destructibles = [];
+    this.groundHazards = [];
+    this._hazardCursor = 0;
     this.wfcResult = null;
     this.wfcVersion = 0;
 
@@ -242,6 +245,51 @@ export class Arena {
       metalness: 0.32,
       envMapIntensity: 1.0
     });
+    // Shared Elemental & Destruction State Materials (Molten Lava, Frozen Glacier Ice, Lightning Strike, Cracked)
+    this.crackedStoneMat = this.stoneMat.clone();
+    this.crackedStoneMat.color.setHex(0x6d7484);
+    this.crackedStoneMat.emissive = new THREE.Color(0x281208);
+
+    this.moltenLavaMat = this.stoneMat.clone();
+    this.moltenLavaMat.color.setHex(0x3b160c);
+    this.moltenLavaMat.emissive = new THREE.Color(0xff4800);
+    this.moltenLavaMat.emissiveIntensity = 1.65;
+    this.moltenLavaMat.roughness = 0.42;
+
+    this.frozenIceMat = new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      emissive: 0x1e6091,
+      emissiveIntensity: 0.65,
+      roughness: 0.09,
+      metalness: 0.16,
+      envMapIntensity: 1.6
+    });
+
+    this.shockLightningMat = this.stoneMat.clone();
+    this.shockLightningMat.color.setHex(0x4c3f78);
+    this.shockLightningMat.emissive = new THREE.Color(0x8b5cf6);
+    this.shockLightningMat.emissiveIntensity = 1.45;
+
+    this._iceFlameMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.92 });
+    this._lavaFlameMat = new THREE.MeshBasicMaterial({ color: 0xff5400, transparent: true, opacity: 0.95 });
+
+    // Pooled Elemental Ground Hazard Zones (Molten Lava Pools, Slick Frozen Ice Sheets, Lightning Craters)
+    const hazGeo = new THREE.CircleGeometry(1, 24);
+    hazGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 16; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xff4800,
+        transparent: true,
+        opacity: 0.68,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const mesh = new THREE.Mesh(hazGeo, mat);
+      mesh.position.y = 0.07;
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.groundHazards.push({ active: false, mesh, mat, elem: 'lava', x: 0, z: 0, radius: 4, life: 0, maxLife: 8 });
+    }
     this.doomGlowMat = new THREE.MeshBasicMaterial({ color: 0x27f584 });
     this.empressGlowMat = new THREE.MeshBasicMaterial({ color: 0xc77dff });
     this._doomFlameMat = new THREE.MeshBasicMaterial({ color: 0x27f584, transparent: true, opacity: 0.9 });
@@ -320,8 +368,13 @@ export class Arena {
   regenerateWFC(seed) {
     this._disposeArchGroup();
     this.obstacles = [];
+    this.destructibles = [];
     this.braziers = [];
     this.crystalInstances = [];
+    for (let i = 0; i < this.groundHazards.length; i++) {
+      this.groundHazards[i].active = false;
+      this.groundHazards[i].mesh.visible = false;
+    }
     this.wfcVersion++;
 
     const gridSize = 11;
@@ -330,78 +383,138 @@ export class Arena {
     const result = generateWFCGrid(gridSize, seed);
     this.wfcResult = result;
 
-    // Geometry buckets for static merging (reduces ~220 WFC draw calls to 5!)
-    const stoneGeos = [];
-    const metalGeos = [];
     const walkwayGeos = [];
-    const doomBandGeos = [];
-    const empressBandGeos = [];
     const doomCrystals = [];
     const empressCrystals = [];
 
-    const pushGeo = (bucket, geo, x, y, z) => {
-      geo.translate(x, y, z);
-      bucket.push(geo);
+    const registerItem = (spec) => {
+      const item = {
+        hp: spec.maxHp,
+        maxHp: spec.maxHp,
+        stage: 0,
+        destroyed: false,
+        elem: '',
+        lava: 0,
+        freeze: 0,
+        shock: 0,
+        ...spec
+      };
+      this.destructibles.push(item);
+      if (item.obs) {
+        item.obs.item = item;
+        this.obstacles.push(item.obs);
+      }
+      return item;
     };
 
     const addWalkwaySlab = (x, z, w, d) => {
-      // Flush with ground (top at y = +0.02) so character boots never sink into raised slabs
-      pushGeo(walkwayGeos, new THREE.BoxGeometry(w, 0.08, d), x, -0.02, z);
+      const geo = new THREE.BoxGeometry(w, 0.08, d);
+      const mesh = new THREE.Mesh(geo, this.walkwayMat);
+      mesh.position.set(x, -0.02, z);
+      mesh.receiveShadow = true;
+      mesh.userData.ownsGeometry = true;
+      this.archGroup.add(mesh);
+      registerItem({ kind: 'walkway', x, y: 0.05, z, radius: Math.max(w, d) * 0.45, height: 0.2, maxHp: 90, group: mesh, meshes: [mesh], caps: [] });
     };
 
     const addPillar = (x, z, h, isDoom) => {
-      pushGeo(metalGeos, new THREE.BoxGeometry(3.2, 1.1, 3.2), x, 0.55, z);
-      pushGeo(stoneGeos, new THREE.CylinderGeometry(1.05, 1.38, h, 6), x, h / 2 + 1.0, z);
-      pushGeo(isDoom ? doomBandGeos : empressBandGeos, new THREE.CylinderGeometry(1.18, 1.18, 0.36, 6), x, h * 0.68, z);
+      const g = new THREE.Group();
+      g.position.set(x, 0, z);
+      const base = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.1, 3.2), this.darkMetalMat);
+      base.position.y = 0.55;
+      base.userData.ownsGeometry = true;
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.38, h, 6), this.stoneMat);
+      shaft.position.y = h / 2 + 1.0;
+      shaft.castShadow = true;
+      shaft.receiveShadow = true;
+      shaft.userData.ownsGeometry = true;
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.18, 0.36, 6), isDoom ? this.doomGlowMat : this.empressGlowMat);
+      band.position.y = h * 0.68;
+      band.userData.ownsGeometry = true;
+      g.add(base, shaft, band);
+      this.archGroup.add(g);
+
+      const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.48, 1.15, 6), this.crackedStoneMat);
+      stump.position.set(x, 0.58, z);
+      stump.visible = false;
+      stump.userData.ownsGeometry = true;
+      this.archGroup.add(stump);
+
       (isDoom ? doomCrystals : empressCrystals).push({ x, z, baseY: h + 2.2, phase: (x + z) * 0.2 });
-      this.obstacles.push({ x, z, radius: 1.85, height: h + 1.2 });
+      const obs = { x, z, radius: 1.85, height: h + 1.2 };
+      return registerItem({ kind: 'pillar', x, y: h * 0.5, z, radius: 1.9, height: h + 1.2, maxHp: 125, group: g, meshes: [shaft, base], caps: [band], stump, obs });
     };
 
     const addBrazier = (x, z, isDoom) => {
-      pushGeo(metalGeos, new THREE.CylinderGeometry(0.65, 0.92, 1.5, 6), x, 0.75, z);
-
-      // Flickering flame + additive ground glow disc (zero expensive PointLights!)
+      const g = new THREE.Group();
+      g.position.set(x, 0, z);
+      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.92, 1.5, 6), this.darkMetalMat);
+      ped.position.y = 0.75;
+      ped.userData.ownsGeometry = true;
       const flame = new THREE.Mesh(this._flameGeo, isDoom ? this._doomFlameMat : this._empressFlameMat);
-      flame.position.set(x, 2.0, z);
-      this.archGroup.add(flame);
-
+      flame.position.y = 2.0;
       const disc = new THREE.Mesh(this._brazierDiscGeo, isDoom ? this._doomDiscMat : this._empressDiscMat);
       disc.rotation.x = -Math.PI / 2;
-      disc.position.set(x, 0.06, z);
-      this.archGroup.add(disc);
+      disc.position.y = 0.06;
+      g.add(ped, flame, disc);
+      this.archGroup.add(g);
 
-      this.braziers.push({ flame, disc, phase: Math.random() * 10 });
-      this.obstacles.push({ x, z, radius: 1.05, height: 2.2 });
+      const brObj = { flame, disc, phase: Math.random() * 10, frozen: false };
+      this.braziers.push(brObj);
+      const obs = { x, z, radius: 1.05, height: 2.2 };
+      return registerItem({ kind: 'brazier', isMetal: true, x, y: 1.1, z, radius: 1.2, height: 2.2, maxHp: 72, group: g, meshes: [ped], caps: [flame], brazier: brObj, obs });
     };
 
     const addWallSegment = (x, z, len, isNS, h = 4.6) => {
       const w = isNS ? 2.4 : len;
       const d = isNS ? len : 2.4;
-      pushGeo(stoneGeos, new THREE.BoxGeometry(w, h, d), x, h / 2, z);
-      pushGeo(metalGeos, new THREE.BoxGeometry(w + 0.45, 0.42, d + 0.45), x, h + 0.2, z);
+      const g = new THREE.Group();
+      g.position.set(x, 0, z);
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.stoneMat);
+      wall.position.y = h / 2;
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      wall.userData.ownsGeometry = true;
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.45, 0.42, d + 0.45), this.darkMetalMat);
+      cap.position.y = h + 0.2;
+      cap.userData.ownsGeometry = true;
+      g.add(wall, cap);
+      this.archGroup.add(g);
 
-      const steps = Math.max(2, Math.round(len / 4.2));
+      const stump = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.55, d * 0.92), this.crackedStoneMat);
+      stump.position.set(x, 0.26, z);
+      stump.visible = false;
+      stump.userData.ownsGeometry = true;
+      this.archGroup.add(stump);
+
+      const subObs = [];
+      const steps = Math.max(2, Math.round(len / 3.8));
       for (let i = 0; i < steps; i++) {
         const off = -len / 2 + (i + 0.5) * (len / steps);
-        this.obstacles.push({
-          x: isNS ? x : x + off,
-          z: isNS ? z + off : z,
-          radius: 1.85,
-          height: h
-        });
+        const o = { x: isNS ? x : x + off, z: isNS ? z + off : z, radius: 1.75, height: h, boxW: isNS ? w : len / steps, boxD: isNS ? len / steps : d };
+        subObs.push(o);
       }
+      const item = registerItem({ kind: 'wall', x, y: h * 0.5, z, radius: Math.max(w, d) * 0.52, height: h, maxHp: 105, group: g, meshes: [wall, cap], caps: [cap], stump, obsList: subObs });
+      for (let i = 0; i < subObs.length; i++) {
+        subObs[i].item = item;
+        this.obstacles.push(subObs[i]);
+      }
+      return item;
     };
 
     const addArch = (x, z, isNS, isDoom) => {
       const span = 10.5;
       const h = 9.2;
-      addPillar(isNS ? x - span / 2 : x, isNS ? z : z - span / 2, h, isDoom);
-      addPillar(isNS ? x + span / 2 : x, isNS ? z : z + span / 2, h, isDoom);
-      pushGeo(
-        metalGeos,
-        new THREE.BoxGeometry(isNS ? span + 2.4 : 2.6, 1.5, isNS ? 2.6 : span + 2.4),
-        x, h + 0.9, z
-      );
+      const p1 = addPillar(isNS ? x - span / 2 : x, isNS ? z : z - span / 2, h, isDoom);
+      const p2 = addPillar(isNS ? x + span / 2 : x, isNS ? z : z + span / 2, h, isDoom);
+      const lw = isNS ? span + 2.4 : 2.6;
+      const ld = isNS ? 2.6 : span + 2.4;
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(lw, 1.5, ld), this.darkMetalMat);
+      lintel.position.set(x, h + 0.9, z);
+      lintel.castShadow = true;
+      lintel.userData.ownsGeometry = true;
+      this.archGroup.add(lintel);
+      registerItem({ kind: 'lintel', isMetal: true, x, y: h + 0.9, z, radius: Math.max(lw, ld) * 0.5, height: 1.5, maxHp: 95, group: lintel, meshes: [lintel], caps: [], supports: [p1, p2] });
     };
 
     for (let gy = 0; gy < gridSize; gy++) {
@@ -422,9 +535,14 @@ export class Arena {
             break;
           case 'spire': {
             const h = 15 + ((gx + gy * 2) % 3) * 4.5;
-            pushGeo(metalGeos, new THREE.ConeGeometry(3.1, h, 5), wx, h / 2, wz);
+            const cone = new THREE.Mesh(new THREE.ConeGeometry(3.1, h, 5), this.darkMetalMat);
+            cone.position.set(wx, h / 2, wz);
+            cone.castShadow = true;
+            cone.userData.ownsGeometry = true;
+            this.archGroup.add(cone);
             (isDoomSide ? doomCrystals : empressCrystals).push({ x: wx, z: wz, baseY: h + 2.3, phase: gx + gy, scale: 1.5 });
-            this.obstacles.push({ x: wx, z: wz, radius: 2.8, height: h });
+            const obs = { x: wx, z: wz, radius: 2.8, height: h };
+            registerItem({ kind: 'spire', isMetal: true, x: wx, y: h * 0.5, z: wz, radius: 2.9, height: h, maxHp: 165, group: cone, meshes: [cone], caps: [], obs });
             break;
           }
           case 'road_ns':
@@ -462,10 +580,12 @@ export class Arena {
             addArch(wx, wz, false, isDoomSide);
             break;
           case 'wall_ns':
-            addWallSegment(wx, wz, tileSize, true);
+            addWallSegment(wx, wz - tileSize / 4, tileSize / 2, true);
+            addWallSegment(wx, wz + tileSize / 4, tileSize / 2, true);
             break;
           case 'wall_ew':
-            addWallSegment(wx, wz, tileSize, false);
+            addWallSegment(wx - tileSize / 4, wz, tileSize / 2, false);
+            addWallSegment(wx + tileSize / 4, wz, tileSize / 2, false);
             break;
           case 'wall_end_n':
             addWallSegment(wx, wz - tileSize / 4, tileSize / 2, true);
@@ -488,23 +608,7 @@ export class Arena {
         }
       }
     }
-
-    const addMergedBatch = (geos, mat, castShadow, receiveShadow) => {
-      if (geos.length === 0) return;
-      const merged = mergeGeometries(geos, false);
-      for (let i = 0; i < geos.length; i++) geos[i].dispose();
-      const mesh = new THREE.Mesh(merged, mat);
-      mesh.castShadow = castShadow;
-      mesh.receiveShadow = receiveShadow;
-      mesh.userData.ownsGeometry = true;
-      this.archGroup.add(mesh);
-    };
-
-    addMergedBatch(stoneGeos, this.stoneMat, true, true);
-    addMergedBatch(metalGeos, this.darkMetalMat, true, true);
-    addMergedBatch(walkwayGeos, this.walkwayMat, false, true);
-    addMergedBatch(doomBandGeos, this.doomGlowMat, false, false);
-    addMergedBatch(empressBandGeos, this.empressGlowMat, false, false);
+    void walkwayGeos;
 
     // Instanced floating crystals (at most 2 draw calls)
     const buildCrystalInst = (list, mat) => {
@@ -739,11 +843,11 @@ export class Arena {
     return { x: nx, z: nz };
   }
 
-  lineHitsObstacle(x1, y1, z1, x2, y2, z2) {
+  findHitObstacle(x1, y1, z1, x2, y2, z2) {
     const dx = x2 - x1;
     const dz = z2 - z1;
     const lenSq = dx * dx + dz * dz;
-    if (lenSq < 0.0001) return false;
+    if (lenSq < 0.0001) return null;
 
     const minY = Math.min(y1, y2);
     const minCX = Math.floor((Math.min(x1, x2) - 3) / SPATIAL_CELL);
@@ -757,17 +861,159 @@ export class Arena {
         if (!bucket) continue;
         for (let i = 0; i < bucket.length; i++) {
           const o = bucket[i];
-          if (minY > o.height) continue;
+          if (o.destroyed || minY > o.height) continue;
           let t = ((o.x - x1) * dx + (o.z - z1) * dz) / lenSq;
           t = Math.max(0, Math.min(1, t));
           const px = x1 + dx * t - o.x;
           const pz = z1 + dz * t - o.z;
           const hr = o.radius * 0.92;
-          if (px * px + pz * pz < hr * hr) return true;
+          if (px * px + pz * pz < hr * hr) return o;
         }
       }
     }
-    return false;
+    return null;
+  }
+
+  lineHitsObstacle(x1, y1, z1, x2, y2, z2) {
+    return this.findHitObstacle(x1, y1, z1, x2, y2, z2) !== null;
+  }
+
+  static classifyElement(archetype) {
+    if (archetype === 'magma' || archetype === 'fire' || archetype === 'plasma_beam' || archetype === 'rune') return 'lava';
+    if (archetype === 'cryo' || archetype === 'ice' || archetype === 'phase') return 'ice';
+    return 'lightning';
+  }
+
+  spawnGroundHazard(x, z, elem, radius = 4.2) {
+    const h = this.groundHazards[this._hazardCursor];
+    this._hazardCursor = (this._hazardCursor + 1) % this.groundHazards.length;
+    h.active = true;
+    h.elem = elem;
+    h.x = x;
+    h.z = z;
+    h.radius = radius;
+    h.maxLife = elem === 'lightning' ? 6.5 : 8.5;
+    h.life = h.maxLife;
+    h.mat.color.setHex(elem === 'lava' ? 0xff4500 : (elem === 'ice' ? 0x67e8f9 : 0xa855f7));
+    h.mat.opacity = elem === 'ice' ? 0.62 : 0.72;
+    h.mesh.position.set(x, 0.07, z);
+    h.mesh.scale.setScalar(radius);
+    h.mesh.visible = true;
+  }
+
+  getGroundHazardAt(x, z) {
+    for (let i = 0; i < this.groundHazards.length; i++) {
+      const h = this.groundHazards[i];
+      if (!h.active) continue;
+      const dx = x - h.x, dz = z - h.z;
+      if (dx * dx + dz * dz <= h.radius * h.radius) return h.elem;
+    }
+    return '';
+  }
+
+  applyAttackImpact(hitObs, hitPos, dir, dmg, splash, archetype, isHeavy, physics, fx) {
+    const elem = Arena.classifyElement(archetype);
+    if (hitObs && hitObs.item) {
+      this._damageItem(hitObs.item, dmg * (isHeavy ? 1.35 : 0.95), elem, dir, physics, fx);
+    } else if (hitPos.y <= 1.2 && (isHeavy || splash >= 2.5 || dmg >= 28)) {
+      this.spawnGroundHazard(hitPos.x, hitPos.z, elem, Math.min(6.8, Math.max(3.2, splash * 0.65)));
+      physics?.spawnFractureDebris(hitPos.x, 0.35, hitPos.z, { x: -dir.x, y: 1.1, z: -dir.z }, 4, 0.42, elem);
+    }
+    const r = Math.max(splash || 0, isHeavy ? 2.4 : 0);
+    if (r > 0.5) {
+      this.applyRadialDevastation(hitPos.x, hitPos.y, hitPos.z, r, dmg * 0.78, archetype, physics, fx, hitObs?.item);
+    }
+  }
+
+  applyRadialDevastation(cx, cy, cz, radius, baseDmg, archetype, physics, fx, skipItem = null) {
+    const elem = Arena.classifyElement(archetype);
+    if (cy <= 3.2 && radius >= 3.2) {
+      this.spawnGroundHazard(cx, cz, elem, Math.min(7.0, Math.max(3.2, radius * 0.6)));
+    }
+    physics?.damagePropsInRadius(cx, cy, cz, radius, baseDmg, elem);
+    for (let i = 0; i < this.destructibles.length; i++) {
+      const it = this.destructibles[i];
+      if (it.destroyed || it === skipItem) continue;
+      const dist = Math.hypot(it.x - cx, it.z - cz);
+      const effR = radius + it.radius;
+      if (dist <= effR) {
+        const fall = Math.max(0.28, 1 - (dist / Math.max(1, effR)) * 0.55);
+        this._damageItem(it, baseDmg * fall, elem, { x: it.x - cx, y: 0.5, z: it.z - cz }, physics, fx);
+      }
+    }
+  }
+
+  _damageItem(item, dmg, elem, dir, physics, fx) {
+    if (item.destroyed) return;
+    let structDmg = (item.elem === 'ice' && elem !== 'ice') ? dmg * 1.55 : dmg;
+    item.elem = elem;
+    item.hp = Math.max(0, item.hp - structDmg);
+
+    const targetMat = elem === 'lava' ? this.moltenLavaMat : (elem === 'ice' ? this.frozenIceMat : this.shockLightningMat);
+    for (let i = 0; i < item.meshes.length; i++) {
+      item.meshes[i].material = targetMat;
+    }
+    if (elem === 'lava' && item.kind !== 'walkway') {
+      item.group.scale.y = Math.max(0.76, item.group.scale.y * 0.94);
+      item.group.scale.x = Math.min(1.18, item.group.scale.x * 1.03);
+      item.group.scale.z = Math.min(1.18, item.group.scale.z * 1.03);
+    }
+    if (item.brazier) {
+      item.brazier.frozen = (elem === 'ice');
+      item.brazier.flame.material = elem === 'ice' ? this._iceFlameMat : this._lavaFlameMat;
+    }
+
+    if (item.hp <= 0) {
+      this._destroyItem(item, elem, dir, physics, fx);
+      return;
+    }
+    const ratio = item.hp / item.maxHp;
+    const nextStage = ratio < 0.36 ? 2 : (ratio < 0.72 ? 1 : 0);
+    if (nextStage > item.stage) {
+      item.stage = nextStage;
+      physics?.spawnFractureDebris(item.x, item.y, item.z, dir, nextStage === 2 ? 3 : 2, 0.45, elem);
+      if (nextStage === 2) {
+        for (let c = 0; c < item.caps.length; c++) item.caps[c].visible = false;
+        if (item.kind !== 'walkway') {
+          item.group.rotation.z = (Math.random() - 0.5) * 0.14;
+          item.group.rotation.x = (Math.random() - 0.5) * 0.12;
+        }
+      }
+    }
+  }
+
+  _destroyItem(item, elem, dir, physics, fx) {
+    if (item.destroyed) return;
+    item.destroyed = true;
+    item.group.visible = false;
+    if (item.stump) {
+      item.stump.material = elem === 'lava' ? this.moltenLavaMat : (elem === 'ice' ? this.frozenIceMat : this.crackedStoneMat);
+      item.stump.visible = true;
+    }
+
+    const removeObs = (o) => {
+      o.destroyed = true;
+      physics?.removeObstacleBody(o);
+      const idx = this.obstacles.indexOf(o);
+      if (idx >= 0) this.obstacles.splice(idx, 1);
+    };
+    if (item.obs) removeObs(item.obs);
+    if (item.obsList) item.obsList.forEach(removeObs);
+    this._rebuildSpatialGrid();
+
+    const cnt = (item.kind === 'wall' || item.kind === 'spire') ? 7 : 5;
+    physics?.spawnFractureDebris(item.x, Math.max(0.6, item.y), item.z, dir, cnt, 0.65, elem);
+    if (item.y <= 6.5) this.spawnGroundHazard(item.x, item.z, elem, Math.min(5.6, Math.max(2.8, item.radius * 1.4)));
+    fx?.shockwave({ x: item.x, y: 0.2, z: item.z }, elem === 'lava' ? 0xff4800 : (elem === 'ice' ? 0x67e8f9 : 0xa855f7), 5.5, 0.36);
+
+    if (item.kind === 'pillar') {
+      for (let i = 0; i < this.destructibles.length; i++) {
+        const o = this.destructibles[i];
+        if (!o.destroyed && o.kind === 'lintel' && o.supports && o.supports.includes(item)) {
+          this._destroyItem(o, elem, { x: 0, y: -1, z: 0 }, physics, fx);
+        }
+      }
+    }
   }
 
   update(dt, elapsed, isMatchActive, mode = 'royale') {
@@ -801,13 +1047,30 @@ export class Arena {
       }
     }
 
-    // Braziers flicker (lightweight mesh scale, zero PointLight updates)
+    // Braziers flicker (frozen braziers stand crystallized!)
     for (let i = 0; i < this.braziers.length; i++) {
       const b = this.braziers[i];
+      if (b.frozen) {
+        b.flame.scale.set(1.05, 1.15, 1.05);
+        continue;
+      }
       const flick = Math.sin(elapsed * 9 + b.phase) * 0.18 + Math.sin(elapsed * 15 + b.phase) * 0.08;
       b.flame.scale.set(1 + flick * 0.4, 1 + flick, 1 + flick * 0.4);
       const ds = 1 + flick * 0.25;
       b.disc.scale.set(ds, ds, 1);
+    }
+
+    // Tick elemental ground hazard pools
+    for (let i = 0; i < this.groundHazards.length; i++) {
+      const h = this.groundHazards[i];
+      if (!h.active) continue;
+      h.life -= dt;
+      if (h.life <= 0) {
+        h.active = false;
+        h.mesh.visible = false;
+      } else if (h.life < 1.4) {
+        h.mesh.scale.setScalar(h.radius * Math.max(0.1, h.life / 1.4));
+      }
     }
 
     if (this.embers) {

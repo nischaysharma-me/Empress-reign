@@ -39,7 +39,7 @@ textures/vram_compression/import_etc2_astc=true
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/effekseer/plugin.cfg")
+enabled=PackedStringArray("res://addons/effekseer/plugin.cfg", "res://addons/terrain_3d/plugin.cfg")
 
 [effekseer]
 

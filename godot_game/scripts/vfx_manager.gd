@@ -58,7 +58,6 @@ const EFK_EFFECT_MAP := {
 	"fire_proj": "res://assets/effects/effect-materials/ef_fire01.efkefc",
 	"fire_burst": "res://assets/effects/effect-materials/ef_fire02.efkefc",
 	"fire_ult": "res://assets/effects/effect-materials/ef_fire03.efkefc",
-	"barrier": "res://assets/effects/effect-materials/ef_barrior01.efkefc",
 	"holy": "res://assets/effects/effect-materials/ef_holy01.efkefc",
 	"ice_shard": "res://assets/effects/effect-materials/ef_ice01.efkefc",
 	"ice": "res://assets/effects/effect-materials/ef_ice02.efkefc",
@@ -161,7 +160,7 @@ const PLASMA_PROFILES := {
 		"ring_scale": 1.42,
 		"is_beam": true,
 		"speed": 62.0,
-		"charge_efk": "barrier",
+		"charge_efk": "ring_small",
 		"shoot_efk": "laser_heavy",
 		"shoot_efk2": "lightning_light",
 		"trail_efk": "ring_small",
@@ -764,7 +763,6 @@ func play_effekseer(effect_key: String, pos: Vector3, dir := Vector3.FORWARD, sc
 
 func play_hit_reaction_fx(element: String, pos: Vector3, dir := Vector3.FORWARD, col := Color.WHITE, heavy := false, blocked := false) -> void:
 	if blocked:
-		play_effekseer("barrier", pos, dir, 0.58, col, 1.35)
 		shockwave(pos, col, 2.4, 0.24)
 		burst(pos, col, false)
 		return

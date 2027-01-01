@@ -1493,6 +1493,8 @@ class BattleRoyaleGame {
         actor.shield = actor.maxShield;
         actor.inst.shieldDome.visible = true;
         this._triggerAttackAnim(actor, 'cast');
+        this.chars.playAnim(actor.inst, 'Attack_Heavy', { loop: false, fade: 0.1, speed: 1.05, force: true });
+        actor.inst.clothRig?.impulse(1.6, 0);
         this.effekseer.play('iron_shield', actor.x, actor.y + 1.25, actor.z, 1.15, { color: col });
         this.fx.shockwave({ x: actor.x, y: actor.y + 0.4, z: actor.z }, col, 6.2, 0.45);
         sound.shield();
@@ -1500,12 +1502,15 @@ class BattleRoyaleGame {
       } else if (def.id === 'glide') {
         actor.flyTimer = isPlayer ? 6.0 : 4.8;
         this._triggerAttackAnim(actor, 'cast');
+        actor.inst.clothRig?.impulse(2.0, 0);
         this.effekseer.play('iron_flight', actor.x, actor.y + 0.4, actor.z, 1.15, { color: col });
         this.fx.shockwave({ x: actor.x, y: actor.y + 0.3, z: actor.z }, col, 5.5, 0.38);
         sound.dash();
         if (isPlayer) this.ui.showBanner('GLIDE FLIGHT — SPACE/CTRL', 1200);
       } else if (def.id === 'venom' || def.id === 'cannon' || def.id === 'sting') {
         this._triggerAttackAnim(actor, 'unibeam');
+        this.chars.playAnim(actor.inst, 'Attack_Heavy', { loop: false, fade: 0.08, speed: 1.1, force: true });
+        actor.inst.clothRig?.impulse(2.2, 0);
         this._spawnProjectileBatch(actor, 1, dir, 0, {
           speed: 74, damage: isPlayer ? 48 : 30, radius: 0.72, splash: 6.5, color: col, life: 2.1, heavy: true
         });
@@ -1518,6 +1523,8 @@ class BattleRoyaleGame {
         }
       } else if (def.id === 'slither' || def.id === 'charge' || def.id === 'blink' || def.id === 'phase' || def.id === 'leap' || def.id === 'pounce') {
         this._triggerAttackAnim(actor, 'pounce');
+        this.chars.playAnim(actor.inst, 'Attack_Primary', { loop: false, fade: 0.08, speed: 1.15, force: true });
+        actor.inst.clothRig?.impulse(2.8, 0);
         actor.dashTimer = 0.28;
         actor.dashDir.set(dir.x, 0, dir.z).normalize();
         if (def.id === 'leap' || def.id === 'pounce') {
@@ -1533,6 +1540,8 @@ class BattleRoyaleGame {
       } else if (def.id === 'slam' || def.id === 'erupt' || def.id === 'quake' || def.id === 'coil' || def.id === 'roar' || def.id === 'frost' || def.id === 'flare' || def.id === 'rune') {
         const isSlam = def.id === 'slam' || def.id === 'erupt' || def.id === 'quake' || def.id === 'coil';
         this._triggerAttackAnim(actor, isSlam ? 'slam' : 'ult');
+        this.chars.playAnim(actor.inst, isSlam ? 'Attack_Heavy' : 'Attack_Ult', { loop: false, fade: 0.08, speed: 1.05, force: true });
+        actor.inst.clothRig?.impulse(3.0, 0);
         const radius = (def.id === 'quake' || def.id === 'erupt' || def.id === 'roar') ? 12.0 : 10.2;
         this.effekseer.play('slam_burst', actor.x, actor.y + 0.4, actor.z, 1.15, { color: col });
         this.fx.shockwave({ x: actor.x, y: actor.y + 0.35, z: actor.z }, col, radius, 0.56);
@@ -1547,6 +1556,8 @@ class BattleRoyaleGame {
         }
       } else if (def.id === 'fang' || def.id === 'slash' || def.id === 'scythe') {
         this._triggerAttackAnim(actor, 'slash');
+        this.chars.playAnim(actor.inst, 'Attack_Primary', { loop: false, fade: 0.06, speed: 1.25, force: true });
+        actor.inst.clothRig?.impulse(1.8, (Math.random() - 0.5) * 2.4);
         this.effekseer.play('slash_arc', actor.x + dir.x * 0.9, actor.y + 1.45, actor.z + dir.z * 0.9, 1.15, { dir, color: col });
         this._spawnProjectileBatch(actor, 3, dir, 0.34, {
           speed: 62, damage: isPlayer ? 28 : 18, radius: 0.46, splash: 3.6, color: col, life: 1.85, heavy: true
@@ -1559,6 +1570,8 @@ class BattleRoyaleGame {
       } else if (def.id === 'shards' || def.id === 'shard' || def.id === 'meteor') {
         const isMeteor = def.id === 'meteor';
         this._triggerAttackAnim(actor, isMeteor ? 'heavy' : 'multi');
+        this.chars.playAnim(actor.inst, isMeteor ? 'Attack_Heavy' : 'Attack_Primary', { loop: false, fade: 0.08, speed: 1.1, force: true });
+        actor.inst.clothRig?.impulse(2.1, 0);
         this._spawnProjectileBatch(actor, isMeteor ? 3 : 5, dir, isMeteor ? 0.38 : 0.48, {
           speed: isMeteor ? 52 : 66, damage: isPlayer ? (isMeteor ? 38 : 22) : 18, radius: isMeteor ? 0.72 : 0.42, splash: isMeteor ? 6.5 : 3.2, color: col, life: 2.0, heavy: isMeteor
         });
@@ -1764,9 +1777,9 @@ class BattleRoyaleGame {
     const hybridCfg = HYBRID_BY_ID[charId];
     const isCreature = Boolean(opts.isCreature || hybridCfg);
     const cfg = getCharacterConfig(charId);
-    const inst = isCreature
-      ? spawnHybridCreature(cfg)
-      : this.chars.spawnInstance(charId, { isClone: opts.isClone, tint: opts.tint });
+    const inst = this.chars.templates?.[charId]
+      ? this.chars.spawnInstance(charId, { isClone: opts.isClone, tint: opts.tint })
+      : (isCreature ? spawnHybridCreature(cfg) : this.chars.spawnInstance(charId, { isClone: opts.isClone, tint: opts.tint }));
     inst.root.position.set(opts.x, 0, opts.z);
     inst.root.rotation.y = opts.yaw;
     this.scene.add(inst.root);
@@ -2304,8 +2317,9 @@ class BattleRoyaleGame {
       this.ui.showBanner(theme.isDoom ? 'DOOMSDAY CATACLYSM!' : (theme.isIron ? 'HOUSE PARTY PROTOCOL!' : "EMPRESS REIGN'S DOMINION!"), 1500);
     }
 
-    // Blast all dynamic Jolt rigid-body blocks outward!
+    // Blast all dynamic Jolt rigid-body blocks & devastate surrounding Citadel walls!
     this.physics.applyExplosionImpulse(f.x, f.y + 0.6, f.z, radius * 1.4, 920, 0.72);
+    this.arena.applyRadialDevastation(f.x, f.y + 0.5, f.z, radius * 0.85, baseDmg * 1.15, getPlasmaProfile(f.id).archetype, this.physics, this.fx);
 
     for (let i = 0; i < this.fighters.length; i++) {
       const other = this.fighters[i];
@@ -2990,6 +3004,16 @@ class BattleRoyaleGame {
         }
       }
 
+      // Elemental ground hazard pools (Molten Lava heat ticks & Electrified Crater jolts)
+      if (f.y < 0.8 && (f.dimensionTimer || 0) <= 0) {
+        const gHaz = this.arena.getGroundHazardAt(f.x, f.z);
+        if (gHaz === 'lava' && f.id !== 'magma_titan') {
+          this._applyDamage(f, 8.5 * dt, null, false, true);
+        } else if (gHaz === 'lightning') {
+          this._applyDamage(f, 5.5 * dt, null, false, true);
+        }
+      }
+
       f.inst.root.position.set(f.x, f.y, f.z);
       f.inst.root.rotation.y = f.yaw;
       this._updateFighterAffect(f, dt);
@@ -3085,6 +3109,9 @@ class BattleRoyaleGame {
           f.inst.mixer.update(dt);
         }
         if (f.inst.animate) f.inst.animate(this.elapsed, i * 1.15);
+        if (f.inst.clothRig) {
+          f.inst.clothRig.update(dt, f.x, f.y, f.z, f.yaw, horizSpeed, f.flyTimer > 0 || f.y > 0.35, this.elapsed);
+        }
 
         // Kinetic multi-phase combat animation offsets (stronger on non-rigged Sculta models!)
         let atkPitch = 0, atkYaw = 0, atkRoll = 0, atkZ = 0, atkY = 0, atkScaleXZ = 0, atkScaleY = 0;
@@ -3360,9 +3387,11 @@ class BattleRoyaleGame {
         this.fx.burst(p.pos, 0x27f584, 8, 9, 0.25);
       }
 
-      if (!remove && this.arena.lineHitsObstacle(prevX, prevY, prevZ, p.pos.x, p.pos.y, p.pos.z)) {
+      const hitObs = !remove ? this.arena.findHitObstacle(prevX, prevY, prevZ, p.pos.x, p.pos.y, p.pos.z) : null;
+      if (hitObs) {
         remove = true;
         detonated = true;
+        p.hitObs = hitObs;
         this._detonateProjectile(p);
       }
 
@@ -3520,6 +3549,10 @@ class BattleRoyaleGame {
         const craterSize = Math.max(3.8, (p.splash || 4.2) * 1.15);
         this.fx.breakFloor(p.pos.x, p.pos.z, craterSize, p.heavy ? 8 : 4);
       }
+    }
+    if (p.heavy || p.splash > 0 || p.hitObs) {
+      this.arena.applyAttackImpact(p.hitObs || null, p.pos, p.dir, p.damage, p.splash || 0, prof.archetype, p.heavy, this.physics, this.fx);
+      p.hitObs = null;
     }
     if (p.heavy || p.splash > 0) {
       const blastR = Math.max(6.5, (p.splash || 5) * 1.6);

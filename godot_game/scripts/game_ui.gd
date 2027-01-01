@@ -11,6 +11,7 @@ extends CanvasLayer
 
 signal start_pressed
 signal character_selected(id: String)
+signal map_selected(map_id: String)
 signal mode_selected(mode: String)
 signal difficulty_selected(diff: String)
 signal reroll_map_pressed
@@ -73,11 +74,14 @@ var _charge_bar: ProgressBar
 var _charge_lbl: Label
 var _end_title: Label
 var _end_sub: Label
+var _enemy_bar_layer: Control
+var _enemy_bars: Array[Dictionary] = []
 var _dmg_layer: Control
 var _dmg_nums: Array[Dictionary] = []
 var _lib_spinners: Array[Node3D] = []
 var _mode_btns: Dictionary = {}
 var _diff_btns: Dictionary = {}
+var _map_btns: Dictionary = {}
 
 # Touch joystick state
 var touch_move := Vector2.ZERO
@@ -89,7 +93,7 @@ var _joy_base: Control
 
 var _pbr: PBRLibrary
 
-func setup(pbr_lib: PBRLibrary, selected_id: String, mode: String, diff: String, seed_val: int) -> void:
+func setup(pbr_lib: PBRLibrary, selected_id: String, mode: String, diff: String, seed_val: int, map_id := "citadel") -> void:
 	_pbr = pbr_lib
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -97,7 +101,7 @@ func setup(pbr_lib: PBRLibrary, selected_id: String, mode: String, diff: String,
 	add_child(root)
 
 	_build_vignettes()
-	_build_title(selected_id, mode, diff, seed_val)
+	_build_title(selected_id, mode, diff, seed_val, map_id)
 	_build_hud()
 	_build_touch_controls()
 	_build_library_modal()
@@ -148,12 +152,17 @@ func _build_vignettes() -> void:
 	_vignette_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_vignette_dim)
 
+	_enemy_bar_layer = Control.new()
+	_enemy_bar_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_enemy_bar_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_enemy_bar_layer)
+
 	_dmg_layer = Control.new()
 	_dmg_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_dmg_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_dmg_layer)
 
-func _build_title(selected_id: String, mode: String, diff: String, seed_val: int) -> void:
+func _build_title(selected_id: String, mode: String, diff: String, seed_val: int, map_id := "citadel") -> void:
 	title_layer = Control.new()
 	title_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	title_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -205,7 +214,7 @@ func _build_title(selected_id: String, mode: String, diff: String, seed_val: int
 	var bottom := VBoxContainer.new()
 	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom.offset_bottom = -24
-	bottom.offset_top = -220
+	bottom.offset_top = -268
 	bottom.alignment = BoxContainer.ALIGNMENT_END
 	bottom.add_theme_constant_override("separation", 10)
 	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -218,6 +227,28 @@ func _build_title(selected_id: String, mode: String, diff: String, seed_val: int
 	_selected_char_lbl.add_theme_font_size_override("font_size", 18)
 	_selected_char_lbl.add_theme_color_override("font_color", c["accent"])
 	bottom.add_child(_selected_char_lbl)
+
+	# Arena Map Selector Row (Citadel vs Island of Time!)
+	var map_row := HBoxContainer.new()
+	map_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	map_row.add_theme_constant_override("separation", 10)
+	bottom.add_child(map_row)
+
+	for mp in [["citadel", "MAP 1: LATVERIAN CITADEL", COL_DOOM], ["island_of_time", "MAP 2: ISLAND OF TIME", COL_GOLD]]:
+		var mpb := Button.new()
+		mpb.text = mp[1]
+		mpb.custom_minimum_size = Vector2(218, 38)
+		var mid: String = mp[0]
+		var mac: Color = mp[2]
+		_style_btn(mpb, mac, mid == map_id)
+		mpb.pressed.connect(func():
+			map_selected.emit(mid)
+			for k in _map_btns:
+				var kc: Color = COL_GOLD if k == "island_of_time" else COL_DOOM
+				_style_btn(_map_btns[k], kc, k == mid)
+		)
+		_map_btns[mid] = mpb
+		map_row.add_child(mpb)
 
 	# Mode + Difficulty + Tools Row
 	var ctrl_row := HBoxContainer.new()
@@ -404,7 +435,7 @@ func _build_library_modal() -> void:
 				m.scale = Vector3.ONE * sc
 				var sb := _aabb(m, Transform3D(Basis.from_scale(Vector3.ONE * sc), Vector3.ZERO))
 				m.position.y = -sb.position.y
-			if cfg["id"] == "doom" or cfg["id"] == "empress":
+			if cfg["id"] in ["doom", "empress", "iron_man", "void_serpent", "iron_gorgon", "astral_stalker", "magma_titan", "frost_mantis", "rune_chimera"]:
 				_pbr.apply_character_pbr(m, cfg["id"], false)
 			var card_anim := _find_anim_player_recursive(m)
 			if card_anim != null and card_anim.has_animation("Idle"):
@@ -892,6 +923,12 @@ func set_selected_char(id: String) -> void:
 func set_map_seed(seed_val: int) -> void:
 	_map_seed_lbl.text = "WFC CITADEL SEED #%d  •  %d FIGHTERS READY" % [seed_val, CharacterRoster.get_all().size()]
 
+func set_map_info(map_id: String, seed_val: int) -> void:
+	if map_id == "island_of_time":
+		_map_seed_lbl.text = "ISLAND OF TIME  •  512m TERRAIN3D ADVENTURE ISLAND (EXPLORE IN PRACTICE)"
+	else:
+		_map_seed_lbl.text = "WFC CITADEL SEED #%d  •  %d FIGHTERS READY" % [seed_val, CharacterRoster.get_all().size()]
+
 func set_sound_enabled(en: bool) -> void:
 	_sound_btn.text = "SFX: ON" if en else "SFX: OFF"
 	_style_btn(_sound_btn, COL_SHIELD, en)
@@ -933,6 +970,99 @@ func update_charge_meter(active: bool, level: float, label_txt: String, col: Col
 	var pct := int(round(clampf(level, 0.0, 1.0) * 100.0))
 	_charge_lbl.text = ("MAX %s!" % label_txt) if level >= 0.98 else ("%s • %d%%" % [label_txt, pct])
 	_charge_lbl.add_theme_color_override("font_color", COL_GOLD if level >= 0.98 else col)
+
+func clear_enemy_bars() -> void:
+	for b in _enemy_bars:
+		(b["root"] as Control).visible = false
+
+func _acquire_enemy_bar(idx: int) -> Dictionary:
+	while _enemy_bars.size() <= idx:
+		var box := VBoxContainer.new()
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_theme_constant_override("separation", 1)
+		box.custom_minimum_size = Vector2(76, 22)
+		box.size = Vector2(76, 22)
+		box.visible = false
+
+		var name_lbl := Label.new()
+		name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_lbl.add_theme_font_size_override("font_size", 10)
+		name_lbl.add_theme_color_override("font_color", Color(1, 1, 1, 0.92))
+		name_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+		name_lbl.add_theme_constant_override("shadow_offset_y", 1)
+		name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_child(name_lbl)
+
+		var sh_bar := _make_bar(COL_SHIELD, 4)
+		sh_bar.custom_minimum_size = Vector2(76, 4)
+		box.add_child(sh_bar)
+
+		var hp_bar := _make_bar(Color(0.98, 0.24, 0.30), 6)
+		hp_bar.custom_minimum_size = Vector2(76, 6)
+		box.add_child(hp_bar)
+
+		_enemy_bar_layer.add_child(box)
+		_enemy_bars.append({
+			"root": box,
+			"name_lbl": name_lbl,
+			"sh_bar": sh_bar,
+			"hp_bar": hp_bar
+		})
+	return _enemy_bars[idx]
+
+func update_enemy_bars(fighters: Array[Dictionary], cam: Camera3D, frustum: FrustumCuller = null) -> void:
+	if _enemy_bar_layer == null or cam == null or not hud_layer.visible:
+		clear_enemy_bars()
+		return
+	var cam_pos := cam.global_position
+	var vp_size := root.size
+	var used := 0
+	for f in fighters:
+		if bool(f["is_player"]) or not bool(f["alive"]):
+			continue
+		var body: Node3D = f["root"]
+		if body == null or not body.visible:
+			continue
+		var h_sc := float((f["cfg"] as Dictionary).get("height_scale", 1.0))
+		var head_pos: Vector3 = f["pos"] + Vector3(0.0, 2.95 * h_sc, 0.0)
+		if cam_pos.distance_squared_to(head_pos) > 68.0 * 68.0:
+			continue
+		if cam.is_position_behind(head_pos):
+			continue
+		if frustum != null and not frustum.is_sphere_visible(head_pos, 1.4):
+			continue
+		var sp := cam.unproject_position(head_pos)
+		if sp.x < -80.0 or sp.x > vp_size.x + 80.0 or sp.y < -40.0 or sp.y > vp_size.y + 40.0:
+			continue
+
+		var slot := _acquire_enemy_bar(used)
+		used += 1
+		var box: Control = slot["root"]
+		var name_lbl: Label = slot["name_lbl"]
+		var sh_bar: ProgressBar = slot["sh_bar"]
+		var hp_bar: ProgressBar = slot["hp_bar"]
+
+		var max_hp := maxf(1.0, float(f["max_hp"]))
+		var hp := clampf(float(f["hp"]), 0.0, max_hp)
+		var max_sh := maxf(0.0, float(f["max_shield"]))
+		var sh := clampf(float(f["shield"]), 0.0, max_sh)
+
+		var sensed := bool(f.get("sensed_in_ash", false))
+		name_lbl.text = ("◉ %s" % String(f["name"])) if sensed else String(f["name"])
+		hp_bar.max_value = max_hp
+		hp_bar.value = hp
+		sh_bar.visible = max_sh > 0.0 and sh > 0.0
+		sh_bar.max_value = maxf(1.0, max_sh)
+		sh_bar.value = sh
+
+		var col: Color = Color(1.0, 0.42, 0.08) if sensed else (f["accent"] as Color)
+		name_lbl.add_theme_color_override("font_color", col.lightened(0.28))
+
+		box.position = Vector2(sp.x - box.size.x * 0.5, sp.y - box.size.y)
+		box.visible = true
+
+	for i in range(used, _enemy_bars.size()):
+		(_enemy_bars[i]["root"] as Control).visible = false
 
 func spawn_damage_number(screen_pos: Vector2, txt: String, col: Color, big := false) -> void:
 	var l := Label.new()
@@ -1040,23 +1170,33 @@ class _RadarMinimap extends Control:
 		if _arena == null or _player.is_empty(): return
 		var c := size * 0.5
 		var r := minf(size.x, size.y) * 0.48
-		var sc := r / WFCArena.ARENA_RADIUS
+		var sc := r / _arena.get_map_radius()
 
-		# Dark glass radar disc + glowing border
-		draw_circle(c, r, Color(0.03, 0.05, 0.10, 0.84))
-		draw_arc(c, r, 0.0, TAU, 48, Color(0.15, 0.96, 0.52, 0.42), 2.0)
+		# Dark glass radar disc + glowing border (ocean blue rim for Island of Time)
+		var is_island := (_arena.active_map == "island_of_time")
+		draw_circle(c, r, Color(0.03, 0.09, 0.16, 0.88) if is_island else Color(0.03, 0.05, 0.10, 0.84))
+		if is_island:
+			draw_circle(c, r * 0.88, Color(0.24, 0.18, 0.13, 0.72))
+			draw_arc(c, r, 0.0, TAU, 48, Color(1.0, 0.78, 0.24, 0.55), 2.0)
+			for pm in _arena.get_poi_markers():
+				var pmp: Vector3 = pm["pos"]
+				draw_circle(c + Vector2(pmp.x, pmp.z) * sc, 4.2, pm["color"])
+		else:
+			draw_arc(c, r, 0.0, TAU, 48, Color(0.15, 0.96, 0.52, 0.42), 2.0)
 
-		# Storm zone circle
-		var st_c: Vector2 = _arena.storm["center"]
-		var st_r: float = _arena.storm["radius"]
-		draw_arc(c + st_c * sc, st_r * sc, 0.0, TAU, 48, Color(0.76, 0.32, 1.0, 0.85), 2.0)
-		var nt_c: Vector2 = _arena.storm["target_center"]
-		var nt_r: float = _arena.storm["target_radius"]
-		draw_arc(c + nt_c * sc, nt_r * sc, 0.0, TAU, 40, Color(1, 1, 1, 0.40), 1.0)
+		# Storm zone circle (hidden on Practice explore)
+		if float(_arena.storm["damage_per_sec"]) > 0.0:
+			var st_c: Vector2 = _arena.storm["center"]
+			var st_r: float = _arena.storm["radius"]
+			draw_arc(c + st_c * sc, st_r * sc, 0.0, TAU, 48, Color(0.76, 0.32, 1.0, 0.85), 2.0)
+			var nt_c: Vector2 = _arena.storm["target_center"]
+			var nt_r: float = _arena.storm["target_radius"]
+			draw_arc(c + nt_c * sc, nt_r * sc, 0.0, TAU, 40, Color(1, 1, 1, 0.40), 1.0)
 
-		# WFC obstacles
-		for ob in _arena.obstacles:
-			draw_circle(c + Vector2(ob.x, ob.y) * sc, maxf(1.5, ob.z * sc), Color(0.45, 0.55, 0.72, 0.45))
+		# WFC obstacles (Citadel only)
+		if not is_island:
+			for ob in _arena.obstacles:
+				draw_circle(c + Vector2(ob.x, ob.y) * sc, maxf(1.5, ob.z * sc), Color(0.45, 0.55, 0.72, 0.45))
 
 		# Loot blips
 		for l in _arena.loot_items:
