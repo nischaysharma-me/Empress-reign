@@ -787,12 +787,22 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 				for k in [-1, 0, 1]:
 					_spawn_projectile(f["pos"] + Vector3(0, 1.5, 0), base.rotated(Vector3.UP, k * 0.22) * 50.0, 34.0, 0.65, 6.0, Color(0.3, 1.0, 0.6), f)
 				if f["is_player"]: _sfx.heavy(true)
-			3: # CLONE (real animated Doom GLB with movement & shooting — never counted as player!)
+			3: # CLONE (deploys 2 animated Doombot clones emerging smoothly out of Doom's armor!)
 				cds[3] = 18.0
-				if _clones.size() < 4:
-					_spawn_doom_clone(f)
-					_ui.set_banner("DOOMBOT CLONE DEPLOYED!", 1.3)
-					if f["is_player"]: _sfx.shield()
+				var spawned := 0
+				for side in [-1.0, 1.0]:
+					if _clones.size() >= 4:
+						break
+					_spawn_doom_clone(f, side)
+					spawned += 1
+				if spawned > 0:
+					_vfx.burst(f["pos"] + Vector3(0, 1.35, 0), Color(0.15, 0.96, 0.52), true)
+					_vfx.shockwave(f["pos"] + Vector3(0, 0.2, 0), Color(0.15, 0.96, 0.52), 6.2, 0.55)
+					_ui.set_banner("2 DOOMBOT CLONES EMERGED!" if spawned == 2 else "DOOMBOT CLONE DEPLOYED!", 1.5)
+					if f["is_player"]:
+						_sfx.dim_swap()
+						_sfx.shield()
+						_shake = maxf(_shake, 0.16)
 			4: # INFINITE SHIELD
 				cds[4] = 18.0
 				f["inf_shield_timer"] = 7.0
@@ -866,15 +876,23 @@ func _inside_enemy_void(f: Dictionary) -> bool:
 			return true
 	return false
 
-func _spawn_doom_clone(owner: Dictionary) -> void:
+func _spawn_doom_clone(owner: Dictionary, flank_side := 1.0) -> void:
 	var body := CharacterBody3D.new()
-	body.collision_layer = 2
-	body.collision_mask = 3
+	# Disable collision while phasing out of Doom's armor so Jolt never bumps Doom!
+	body.collision_layer = 0
+	body.collision_mask = 0
 	body.floor_snap_length = 0.35
-	var p: Vector3 = owner["pos"] + Vector3(randf_range(-4.0, 4.0), 0.15, randf_range(-4.0, 4.0))
+
 	var yaw: float = owner["yaw"]
-	body.position = p
+	var right_vec := Vector3(cos(yaw), 0.0, -sin(yaw))
+	var fwd_vec := Vector3(-sin(yaw), 0.0, -cos(yaw))
+	var start_pos: Vector3 = owner["pos"] + Vector3(0.0, 0.35, 0.0) # starts inside Doom's armor core!
+	var target_pos: Vector3 = owner["pos"] + right_vec * (flank_side * 3.6) + fwd_vec * 0.9
+	target_pos.y = owner["pos"].y + 0.05
+
+	body.position = start_pos
 	body.rotation.y = yaw
+	body.scale = Vector3.ONE * 0.12
 	add_child(body)
 
 	var mcol := CollisionShape3D.new()
@@ -922,7 +940,6 @@ func _spawn_doom_clone(owner: Dictionary) -> void:
 	aura.mesh = ar; aura.material_override = amat; aura.position.y = 0.05
 	body.add_child(aura)
 
-	_vfx.burst(p + Vector3(0, 1.2, 0), Color(0.15, 0.96, 0.52), false)
 	_clones.append({
 		"kind": "doom_clone",
 		"root": body,
@@ -930,14 +947,18 @@ func _spawn_doom_clone(owner: Dictionary) -> void:
 		"anim": anim,
 		"rig": rig,
 		"owner": owner,
-		"pos": p,
+		"pos": start_pos,
 		"vel": Vector3.ZERO,
 		"yaw": yaw,
 		"hp": 95.0,
 		"life": 20.0,
-		"cd": 0.45,
+		"cd": 0.90,
+		"emerge_t": 0.0,
+		"emerge_dur": 0.78,
+		"emerge_start": start_pos,
+		"emerge_target": target_pos,
 		"anim_lock": 0.0,
-		"strafe": 1.0 if randf() > 0.5 else -1.0,
+		"strafe": flank_side,
 		"ai_timer": randf_range(0.9, 2.0),
 		"accent": Color(0.15, 0.96, 0.52)
 	})
@@ -1025,6 +1046,39 @@ func _update_clones_and_golems(dt: float) -> void:
 				pool.remove_at(i)
 				continue
 
+			var ub: CharacterBody3D = u["root"]
+			# Smooth "emerge out of Doom's armor" phase-out transition (0.78s ease-out cubic + subtle arc + scale overshoot!)
+			if u.has("emerge_t") and float(u["emerge_t"]) < float(u["emerge_dur"]):
+				var et := minf(float(u["emerge_dur"]), float(u["emerge_t"]) + dt)
+				u["emerge_t"] = et
+				var t := et / float(u["emerge_dur"])
+				var ease_out := 1.0 - pow(1.0 - t, 3.0)
+				# Subtle elastic overshoot settle near t = 1.0
+				var c1 := 1.35
+				var scale_t := clampf(1.0 + (c1 + 1.0) * pow(t - 1.0, 3.0) + c1 * pow(t - 1.0, 2.0), 0.12, 1.08)
+				var s_pos: Vector3 = u["emerge_start"]
+				var e_pos: Vector3 = u["emerge_target"]
+				var cur_p := s_pos.lerp(e_pos, ease_out)
+				cur_p.y += sin(t * PI) * 0.65
+				ub.global_position = cur_p
+				ub.scale = Vector3.ONE * scale_t
+				ub.rotation.y = float(u["yaw"]) + (1.0 - ease_out) * (float(u["strafe"]) * 0.55)
+				u["pos"] = cur_p
+				u["vel"] = (e_pos - s_pos) / maxf(0.05, float(u["emerge_dur"])) * (1.0 - t * 0.5)
+				if u["anim"] != null and (u["anim"] as AnimationPlayer).has_animation("Jump"):
+					var ea: AnimationPlayer = u["anim"]
+					if ea.current_animation != "Jump": ea.play("Jump", 0.08)
+				if u["rig"] != null:
+					(u["rig"] as CharacterRigController).reset_spring()
+				if et >= float(u["emerge_dur"]):
+					ub.scale = Vector3.ONE
+					ub.collision_layer = 2
+					ub.collision_mask = 3
+					_vfx.shockwave(cur_p, u["accent"], 3.0, 0.36)
+					_vfx.footstep_dust(cur_p)
+					if u["rig"] != null: (u["rig"] as CharacterRigController).reset_spring()
+				continue
+
 			# Find nearest visible living enemy (never targets owner or Mirror Dimension Empress!)
 			var target: Dictionary = {}
 			var best := INF
@@ -1033,7 +1087,6 @@ func _update_clones_and_golems(dt: float) -> void:
 				var d: float = (u["pos"] as Vector3).distance_to(o["pos"])
 				if d < best: best = d; target = o
 
-			var ub: CharacterBody3D = u["root"]
 			var uv: Vector3 = u["vel"]
 			var is_clone: bool = u["kind"] == "doom_clone"
 			var move_spd := 10.6 if is_clone else 8.8
