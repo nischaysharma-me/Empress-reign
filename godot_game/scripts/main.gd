@@ -16,6 +16,7 @@ const FORCEFIELD_SHADER := preload("res://shaders/forcefield.gdshader")
 const VOID_DOME_SHADER := preload("res://shaders/void_dome.gdshader")
 const ShaderPrecompilerScript := preload("res://scripts/shader_precompiler.gd")
 const EntityPoolScript := preload("res://scripts/entity_pool.gd")
+const LODManagerScript := preload("res://scripts/lod_manager.gd")
 
 var _pbr := PBRLibrary.new()
 var _sfx: SoundEngine
@@ -23,6 +24,7 @@ var _arena: WFCArena
 var _vfx: VFXManager
 var _ui: GameUI
 var _pool: Node
+var _lod: Node
 var shaders_precompiled := false
 var precompiled_shader_count := 0
 
@@ -91,6 +93,11 @@ func _ready() -> void:
 	_pool.name = "EntityPool"
 	add_child(_pool)
 	_pool.setup(self, _showcase_root, _pbr)
+
+	_lod = LODManagerScript.new()
+	_lod.name = "LODManager"
+	add_child(_lod)
+	_lod.setup(get_viewport())
 
 	_ui = GameUI.new()
 	add_child(_ui)
@@ -428,7 +435,7 @@ func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
 	if not _paused:
 		_elapsed += dt
-		_arena.tick(dt, _selected_mode if _state == "playing" else "practice")
+		_arena.tick(dt, _selected_mode if _state == "playing" else "practice", _cam.global_position)
 
 	if _state == "title":
 		var a := _elapsed * 0.24
@@ -467,6 +474,7 @@ func _physics_process(delta: float) -> void:
 	_update_loot()
 	_update_voids(dt)
 	_update_clones_and_golems(dt)
+	_lod.update_entities(_cam.global_position, _fighters, _clones, _golems, dt)
 	_update_projectiles(dt)
 
 func _update_player(dt: float) -> void:

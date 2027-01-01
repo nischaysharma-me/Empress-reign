@@ -48,10 +48,16 @@ var _cape_indices: Array[int] = []
 var _cape_chain_name := ""
 
 # Layered upper-body combat animation state (never freezes legs during Walk/Run/Jump!)
-var _atk_kind := ""          # "" | "primary" | "heavy" | "ult" | "cast"
+var _atk_kind := ""          # "" | "primary" | "heavy" | "unibeam" | "slam" | "slash" | "pounce" | "multi" | "ult" | "cast"
 var _atk_t := 0.0
 var _atk_dur := 0.30
 var _atk_side := 1.0         # +1.0 = Left hand (+X), -1.0 = Right hand (-X)
+
+# Layered directional hit-reaction state (flinch / heavy stagger / shield cross-guard block)
+var _react_kind := ""        # "" | "hit_light" | "hit_heavy" | "hit_block"
+var _react_t := 0.0
+var _react_dur := 0.28
+var _react_local_dir := Vector3(0, 0, -1)
 
 # Ground ray state
 var _rest_foot_l_y := 0.095
@@ -79,6 +85,8 @@ var _prev_pos := Vector3.ZERO
 var _prev_yaw := 0.0
 var _last_dt := 0.016
 var _collision_count := 7    # torso back-plane, pelvis, thigh L/R, shin L/R, floor plane
+var _lod_level := 0          # 0=Near(60Hz IK), 1=Mid(30Hz IK), 2=Far(IK/LookAt off), 3=Ultra-Far(Rig off)
+var _ray_parity := 0
 var _initialized := false
 
 func setup(owner_body: CharacterBody3D, model_root: Node3D, char_id: String) -> void:
@@ -168,19 +176,47 @@ func reset_spring() -> void:
 		_prev_pos = _owner_body.global_position
 		_prev_yaw = _owner_body.rotation.y
 
+func set_lod_level(level: int) -> void:
+	var cl := clampi(level, 0, 3)
+	if _lod_level == cl:
+		return
+	_lod_level = cl
+	var look_on := (_lod_level <= 1)
+	if _look_neck != null:
+		_look_neck.active = look_on
+	if _look_head != null:
+		_look_head.active = look_on
+	if _rig_mod != null:
+		_rig_mod.active = (_lod_level <= 2) or (_atk_kind != "")
+
 # Triggers a snappy, re-triggerable upper-body combat animation layered cleanly over Walk/Run/Jump!
 func trigger_attack(kind: String) -> void:
 	_atk_kind = kind
 	_atk_t = 0.0
+	if _rig_mod != null and not _rig_mod.active:
+		_rig_mod.active = true
 	match kind:
 		"primary":
 			_atk_dur = 0.30
 			_atk_side = -_atk_side
 			_cape_pitch_vel += 0.85
 			_cape_roll_vel += _atk_side * 0.65
-		"heavy":
-			_atk_dur = 0.56
-			_cape_pitch_vel += 2.1
+		"heavy", "unibeam":
+			_atk_dur = 0.60 if kind == "unibeam" else 0.56
+			_cape_pitch_vel += 2.2
+		"slam":
+			_atk_dur = 0.62
+			_cape_pitch_vel += 2.6
+		"slash":
+			_atk_dur = 0.38
+			_atk_side = -_atk_side
+			_cape_roll_vel += _atk_side * 1.8
+		"pounce":
+			_atk_dur = 0.44
+			_cape_pitch_vel += 2.4
+		"multi":
+			_atk_dur = 0.46
+			_cape_pitch_vel += 1.6
 		"ult":
 			_atk_dur = 0.86
 			_cape_pitch_vel += 3.2
@@ -189,6 +225,28 @@ func trigger_attack(kind: String) -> void:
 			_cape_pitch_vel += 1.4
 		_:
 			_atk_dur = 0.30
+
+# Triggers a directional upper-body hit reaction (whips cape/cloak too!)
+func trigger_hit_reaction(kind: String, hit_dir_world := Vector3.FORWARD) -> void:
+	_react_kind = kind
+	_react_t = 0.0
+	if _rig_mod != null and not _rig_mod.active:
+		_rig_mod.active = true
+	match kind:
+		"hit_heavy":
+			_react_dur = 0.48
+			_cape_pitch_vel += 3.4
+		"hit_block":
+			_react_dur = 0.30
+			_cape_pitch_vel += 1.4
+		_:
+			_react_dur = 0.26
+			_cape_pitch_vel += 1.9
+	if _owner_body != null and hit_dir_world.length_squared() > 0.001:
+		_react_local_dir = (_owner_body.global_transform.basis.inverse() * hit_dir_world.normalized()).normalized()
+	else:
+		_react_local_dir = Vector3(0, 0, 1)
+	_cape_roll_vel += clampf(-_react_local_dir.x * 2.2, -2.5, 2.5)
 
 # Returns the active casting hand's world position (for authentic palm fireball spawning!)
 func get_cast_hand_world(fallback: Vector3) -> Vector3:
@@ -211,6 +269,23 @@ func update_physics(dt: float, world_look_pos: Vector3, has_target: bool, ground
 		if _atk_t >= _atk_dur:
 			_atk_kind = ""
 			_atk_t = 0.0
+	if _react_kind != "":
+		_react_t += dt
+		if _react_t >= _react_dur:
+			_react_kind = ""
+			_react_t = 0.0
+			if _lod_level >= 3 and _rig_mod != null:
+				_rig_mod.active = false
+
+	# Far / Ultra-Far LOD (LOD 2 & 3, >= 48m): skip Jolt Foot IK raycasts, LookAt & full spring integration!
+	if _lod_level >= 2:
+		_ik_weight = lerpf(_ik_weight, 0.0, minf(1.0, dt * 8.0))
+		_hip_offset = lerpf(_hip_offset, 0.0, minf(1.0, dt * 8.0))
+		_prev_pos = _owner_body.global_position
+		_prev_yaw = _owner_body.rotation.y
+		_cape_pitch = lerpf(_cape_pitch, 0.08 + clampf(hspeed * 0.018, 0.0, 0.22), minf(1.0, dt * 6.0))
+		_cape_roll = lerpf(_cape_roll, 0.0, minf(1.0, dt * 6.0))
+		return
 
 	# Only apply Ground Alignment & Foot IK smoothly when standing/walking on solid ground
 	# (Fade softly during fast sprint so full athletic Run stride shines cleanly!)
@@ -228,8 +303,10 @@ func update_physics(dt: float, world_look_pos: Vector3, has_target: bool, ground
 	else:
 		_look_target.position = _look_target.position.lerp(local_look, minf(1.0, dt * 9.0))
 
-	# Raycast straight down beneath both animated feet (world layer 1)
-	var space := _owner_body.get_world_3d().direct_space_state
+	# Raycast straight down beneath both animated feet (60 Hz at LOD 0, half-rate 30 Hz at LOD 1!)
+	_ray_parity = (_ray_parity + 1) & 1
+	var run_rays := (_lod_level == 0) or (_ray_parity == 0)
+	var space := _owner_body.get_world_3d().direct_space_state if run_rays else null
 	if space != null:
 		if _idx_foot_l >= 0:
 			var fl_w := _skel.global_transform * _skel.get_bone_global_pose(_idx_foot_l).origin
@@ -336,6 +413,10 @@ func _apply_rig_modification() -> void:
 	if _atk_kind != "":
 		_apply_upper_body_attack()
 
+	# 3b. Layered Directional Hit Reaction (flinch / heavy stagger / shield cross-guard block)
+	if _react_kind != "":
+		_apply_hit_reaction()
+
 	# 4. One-Sided Damped Cloth Spring & Collision (guaranteed NEVER to clip through chest/legs/floor!)
 	if not _cape_indices.is_empty():
 		_apply_cloth_spring_and_collision()
@@ -424,7 +505,7 @@ func _apply_upper_body_attack() -> void:
 			_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, fire_ua, fire_fa, w)
 			_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, guard_ua, guard_fa, w * 0.65)
 
-	elif _atk_kind == "heavy":
+	elif _atk_kind == "heavy" or _atk_kind == "unibeam":
 		# 0..0.22: coiled wind-up draw; 0.22..0.46: twin-palm forward cannon slam; 0.46..1.0: settle
 		if p < 0.22:
 			var g := sin((p / 0.22) * PI * 0.5)
@@ -471,11 +552,66 @@ func _apply_upper_body_attack() -> void:
 			_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, Vector3(0.74, 0.12, 0.66), Vector3(0.56, 0.24, 0.79), b)
 			_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, Vector3(-0.74, 0.12, 0.66), Vector3(-0.56, 0.24, 0.79), b)
 
+	elif _atk_kind == "slam":
+		if p < 0.32:
+			var g := sin((p / 0.32) * PI * 0.5)
+			_rotate_bone_skel_space(_idx_chest, Basis(Vector3.RIGHT, -0.18 * g))
+			_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, Vector3(0.32, 0.72, 0.62), Vector3(0.18, 0.85, 0.49), g)
+			_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, Vector3(-0.32, 0.72, 0.62), Vector3(-0.18, 0.85, 0.49), g)
+		else:
+			var b := sin(((p - 0.32) / 0.68) * PI)
+			_rotate_bone_skel_space(_idx_spine, Basis(Vector3.RIGHT, 0.24 * b))
+			_rotate_bone_skel_space(_idx_chest, Basis(Vector3.RIGHT, 0.28 * b))
+			_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, Vector3(0.22, -0.78, 0.58), Vector3(0.08, -0.68, 0.72), b)
+			_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, Vector3(-0.22, -0.78, 0.58), Vector3(-0.08, -0.68, 0.72), b)
+
+	elif _atk_kind == "slash":
+		var sw := sin(p * PI)
+		var s := _atk_side
+		_rotate_bone_skel_space(_idx_spine, Basis(Vector3.UP, s * (0.55 - p * 1.1) * sw))
+		_rotate_bone_skel_space(_idx_chest, Basis(Vector3.UP, s * (0.65 - p * 1.3) * sw))
+		var sweep_x := s * (0.85 - p * 1.7)
+		_aim_arm_chain(_idx_upper_arm_l if s > 0 else _idx_upper_arm_r, _idx_forearm_l if s > 0 else _idx_forearm_r, Vector3(sweep_x, 0.08, 0.85).normalized(), Vector3(sweep_x * 1.1, 0.05, 0.9).normalized(), sw)
+
+	elif _atk_kind == "pounce" or _atk_kind == "multi":
+		var w := sin(p * PI)
+		var yaw_sw := sin(p * TAU) * 0.34 if _atk_kind == "multi" else 0.0
+		_rotate_bone_skel_space(_idx_spine, Basis(Vector3.UP, yaw_sw) * Basis(Vector3.RIGHT, 0.20 * w))
+		_rotate_bone_skel_space(_idx_chest, Basis(Vector3.UP, yaw_sw) * Basis(Vector3.RIGHT, 0.22 * w))
+		_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, Vector3(0.32, -0.10, 0.94), Vector3(0.10, 0.06, 0.99), w * 0.92)
+		_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, Vector3(-0.32, -0.10, 0.94), Vector3(-0.10, 0.06, 0.99), w * 0.92)
+
 	elif _atk_kind == "cast":
 		var w := sin(p * PI)
 		_rotate_bone_skel_space(_idx_chest, Basis(Vector3.RIGHT, -0.08 * w))
 		_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, Vector3(0.42, 0.04, 0.90), Vector3(0.18, 0.28, 0.94), w * 0.92)
 		_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, Vector3(-0.42, 0.04, 0.90), Vector3(-0.18, 0.28, 0.94), w * 0.92)
+
+func _apply_hit_reaction() -> void:
+	var p := clampf(_react_t / maxf(0.05, _react_dur), 0.0, 1.0)
+	var snap := (1.0 - pow(1.0 - p / 0.18, 3.0)) if p < 0.18 else pow(1.0 - (p - 0.18) / 0.82, 1.8)
+	var lx := _react_local_dir.x
+	var lz := _react_local_dir.z
+
+	if _react_kind == "hit_block":
+		_rotate_bone_skel_space(_idx_spine, Basis(Vector3.RIGHT, -0.12 * snap))
+		_rotate_bone_skel_space(_idx_chest, Basis(Vector3.RIGHT, -0.16 * snap))
+		_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, Vector3(0.28, -0.18, 0.94), Vector3(-0.78, 0.36, 0.51), snap * 0.95)
+		_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, Vector3(-0.28, -0.18, 0.94), Vector3(0.78, 0.36, 0.51), snap * 0.95)
+	elif _react_kind == "hit_heavy":
+		var pitch_back := -0.34 * snap * (1.0 if lz >= -0.2 else -0.65)
+		var twist := clampf(-lx * 0.42, -0.45, 0.45) * snap
+		_rotate_bone_skel_space(_idx_spine, Basis(Vector3.UP, twist * 0.45) * Basis(Vector3.RIGHT, pitch_back * 0.48))
+		_rotate_bone_skel_space(_idx_chest, Basis(Vector3.UP, twist * 0.55) * Basis(Vector3.RIGHT, pitch_back * 0.58))
+		_rotate_bone_skel_space(_idx_head, Basis(Vector3.RIGHT, pitch_back * 0.45))
+		_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, Vector3(0.84, 0.24, -0.48), Vector3(0.72, 0.48, -0.50), snap * 0.90)
+		_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, Vector3(-0.84, 0.24, -0.48), Vector3(-0.72, 0.48, -0.50), snap * 0.90)
+	else:
+		var pitch := -0.18 * snap * (1.0 if lz >= -0.2 else -0.6)
+		var twist := clampf(-lx * 0.26, -0.28, 0.28) * snap
+		_rotate_bone_skel_space(_idx_spine, Basis(Vector3.UP, twist * 0.4) * Basis(Vector3.RIGHT, pitch * 0.4))
+		_rotate_bone_skel_space(_idx_chest, Basis(Vector3.UP, twist * 0.6) * Basis(Vector3.RIGHT, pitch * 0.6))
+		_rotate_bone_skel_space(_idx_head, Basis(Vector3.RIGHT, pitch * 0.35))
 
 # Analytical twist-free vertical 2-bone IK:
 # Only shifts knee pitch strictly along the leg's EXISTING anatomical thigh->shin->foot bend plane!

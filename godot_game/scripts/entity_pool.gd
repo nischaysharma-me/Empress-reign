@@ -14,6 +14,7 @@ const PARK_POS := Vector3(0.0, -350.0, 0.0)
 
 const FORCEFIELD_SHADER := preload("res://shaders/forcefield.gdshader")
 const VOID_DOME_SHADER := preload("res://shaders/void_dome.gdshader")
+const LODManagerScript := preload("res://scripts/lod_manager.gd")
 
 var _host: Node3D
 var _showcase_root: Node3D
@@ -231,7 +232,7 @@ func _create_fighter_slot(id: String) -> Dictionary:
 	sh_mesh.visible = false
 	body.add_child(sh_mesh)
 
-	return {
+	var slot := {
 		"in_use": false,
 		"id": id,
 		"cfg": cfg,
@@ -241,8 +242,11 @@ func _create_fighter_slot(id: String) -> Dictionary:
 		"base_model_scale": model.scale,
 		"anim": anim,
 		"rig": rig,
-		"shield_mesh": sh_mesh
+		"shield_mesh": sh_mesh,
+		"aura": aura
 	}
+	LODManagerScript.prepare_slot_lods(slot)
+	return slot
 
 func acquire_fighter(id: String, pos: Vector3, yaw: float) -> Dictionary:
 	if not _fighter_pool.has(id):
@@ -258,6 +262,8 @@ func acquire_fighter(id: String, pos: Vector3, yaw: float) -> Dictionary:
 		bucket.append(chosen)
 
 	chosen["in_use"] = true
+	chosen["lod_tier"] = -1
+	chosen["anim_accum"] = 0.0
 	total_reuses += 1
 
 	var cfg: Dictionary = chosen["cfg"]
@@ -283,6 +289,7 @@ func acquire_fighter(id: String, pos: Vector3, yaw: float) -> Dictionary:
 
 	var anim: AnimationPlayer = chosen["anim"]
 	if anim != null:
+		anim.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
 		anim.speed_scale = 1.0
 		if anim.has_animation("Idle"):
 			anim.play("Idle", 0.0)
@@ -291,6 +298,7 @@ func acquire_fighter(id: String, pos: Vector3, yaw: float) -> Dictionary:
 	if rig != null:
 		rig._atk_kind = ""
 		rig._atk_t = 0.0
+		rig.set_lod_level(0)
 		rig.reset_spring()
 
 	return chosen
@@ -370,7 +378,7 @@ func _create_clone_slot(idx: int) -> Dictionary:
 	aura.position.y = 0.05
 	body.add_child(aura)
 
-	return {
+	var slot := {
 		"in_use": false,
 		"body": body,
 		"model": model,
@@ -378,8 +386,11 @@ func _create_clone_slot(idx: int) -> Dictionary:
 		"base_model_scale": model.scale,
 		"model_rot_y": float(cfg["model_rot_y"]),
 		"anim": anim,
-		"rig": rig
+		"rig": rig,
+		"aura": aura
 	}
+	LODManagerScript.prepare_slot_lods(slot)
+	return slot
 
 func acquire_clone(start_pos: Vector3, yaw: float, init_scale: float) -> Dictionary:
 	var chosen: Dictionary = {}
@@ -392,6 +403,8 @@ func acquire_clone(start_pos: Vector3, yaw: float, init_scale: float) -> Diction
 		_clone_pool.append(chosen)
 
 	chosen["in_use"] = true
+	chosen["lod_tier"] = -1
+	chosen["anim_accum"] = 0.0
 	total_reuses += 1
 
 	var body: CharacterBody3D = chosen["body"]
@@ -410,6 +423,7 @@ func acquire_clone(start_pos: Vector3, yaw: float, init_scale: float) -> Diction
 
 	var anim: AnimationPlayer = chosen["anim"]
 	if anim != null:
+		anim.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
 		anim.speed_scale = 1.0
 		if anim.has_animation("Idle"):
 			anim.play("Idle", 0.0)
@@ -418,6 +432,7 @@ func acquire_clone(start_pos: Vector3, yaw: float, init_scale: float) -> Diction
 	if rig != null:
 		rig._atk_kind = ""
 		rig._atk_t = 0.0
+		rig.set_lod_level(0)
 		rig.reset_spring()
 
 	return chosen
@@ -462,13 +477,15 @@ func _create_golem_slot(idx: int) -> Dictionary:
 		model.position.y = 1.2
 		body.add_child(model)
 
-	return {
+	var slot := {
 		"in_use": false,
 		"body": body,
 		"model": model,
 		"base_y": model.position.y,
 		"base_scale": model.scale
 	}
+	LODManagerScript.prepare_slot_lods(slot)
+	return slot
 
 func acquire_golem(start_pos: Vector3, yaw: float, init_scale: float) -> Dictionary:
 	var chosen: Dictionary = {}
@@ -481,6 +498,8 @@ func acquire_golem(start_pos: Vector3, yaw: float, init_scale: float) -> Diction
 		_golem_pool.append(chosen)
 
 	chosen["in_use"] = true
+	chosen["lod_tier"] = -1
+	chosen["anim_accum"] = 0.0
 	total_reuses += 1
 
 	var body: CharacterBody3D = chosen["body"]
@@ -551,6 +570,8 @@ func acquire_void(pos: Vector3, radius: float) -> Dictionary:
 		_void_pool.append(chosen)
 
 	chosen["in_use"] = true
+	chosen["lod_tier"] = -1
+	chosen["anim_accum"] = 0.0
 	total_reuses += 1
 
 	var m: MeshInstance3D = chosen["root"]

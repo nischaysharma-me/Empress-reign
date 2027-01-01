@@ -557,6 +557,8 @@ func _add_pillar(x: float, z: float, h: float, is_doom: bool) -> void:
 	base.mesh = bbm
 	base.material_override = _steel_mat
 	base.position.y = 0.55
+	base.visibility_range_end = 98.0
+	base.visibility_range_end_margin = 6.0
 	body.add_child(base)
 
 	var shaft := MeshInstance3D.new()
@@ -579,6 +581,9 @@ func _add_pillar(x: float, z: float, h: float, is_doom: bool) -> void:
 	band.mesh = bc
 	band.material_override = _doom_glow if is_doom else _empress_glow
 	band.position.y = h * 0.68
+	band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	band.visibility_range_end = 92.0
+	band.visibility_range_end_margin = 6.0
 	body.add_child(band)
 
 	var crys := MeshInstance3D.new()
@@ -590,6 +595,9 @@ func _add_pillar(x: float, z: float, h: float, is_doom: bool) -> void:
 	crys.mesh = cm
 	crys.material_override = _doom_glow if is_doom else _empress_glow
 	crys.position.y = h + 2.2
+	crys.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	crys.visibility_range_end = 104.0
+	crys.visibility_range_end_margin = 6.0
 	body.add_child(crys)
 	_crystals.append({"node": crys, "base_y": h + 2.2, "phase": (x + z) * 0.2})
 
@@ -630,6 +638,9 @@ func _add_brazier(x: float, z: float, is_doom: bool) -> void:
 	flame.mesh = fc
 	flame.material_override = _flame_doom if is_doom else _flame_empress
 	flame.position.y = 2.0
+	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	flame.visibility_range_end = 76.0
+	flame.visibility_range_end_margin = 6.0
 	body.add_child(flame)
 
 	var disc := MeshInstance3D.new()
@@ -641,6 +652,9 @@ func _add_brazier(x: float, z: float, is_doom: bool) -> void:
 	disc.mesh = dm
 	disc.material_override = _disc_doom if is_doom else _disc_empress
 	disc.position.y = 0.05
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	disc.visibility_range_end = 70.0
+	disc.visibility_range_end_margin = 6.0
 	body.add_child(disc)
 
 	_braziers.append({"flame": flame, "phase": randf() * 10.0})
@@ -715,6 +729,9 @@ func _add_wall(x: float, z: float, length: float, is_ns: bool, h := 4.6) -> void
 	cap.mesh = cm
 	cap.material_override = _steel_mat
 	cap.position.y = h + 0.2
+	cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cap.visibility_range_end = 88.0
+	cap.visibility_range_end_margin = 6.0
 	body.add_child(cap)
 	obstacles.append(Vector3(x, z, maxf(w, d) * 0.42))
 
@@ -760,9 +777,15 @@ func _init_loot_pool() -> void:
 		g.visible = false
 		var core := MeshInstance3D.new()
 		core.mesh = shared_sm
+		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		core.visibility_range_end = 112.0
+		core.visibility_range_end_margin = 6.0
 		g.add_child(core)
 		var ring := MeshInstance3D.new()
 		ring.mesh = shared_tm
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.visibility_range_end = 62.0
+		ring.visibility_range_end_margin = 5.0
 		g.add_child(ring)
 		_loot_root.add_child(g)
 		_loot_pool.append({
@@ -863,16 +886,19 @@ func _sync_storm_meshes() -> void:
 	_next_ring.position = Vector3(tc.x, 0.14, tc.y)
 	_next_ring.scale = Vector3(tr, 1.0, tr)
 
-func tick(dt: float, mode: String) -> void:
+func tick(dt: float, mode: String, cam_pos := Vector3.ZERO) -> void:
 	_elapsed += dt
+	var prop_lod_dist_sq := 68.0 * 68.0
 	for c in _crystals:
 		var n: Node3D = c["node"]
-		n.position.y = float(c["base_y"]) + sin(_elapsed * 1.9 + float(c["phase"])) * 0.45
-		n.rotation.y += dt * 0.85
+		if n.global_position.distance_squared_to(cam_pos) <= prop_lod_dist_sq:
+			n.position.y = float(c["base_y"]) + sin(_elapsed * 1.9 + float(c["phase"])) * 0.45
+			n.rotation.y += dt * 0.85
 	for b in _braziers:
 		var f: Node3D = b["flame"]
-		var fl := 0.85 + sin(_elapsed * 9.5 + float(b["phase"])) * 0.22
-		f.scale = Vector3(fl, 0.9 + sin(_elapsed * 12.0 + float(b["phase"])) * 0.25, fl)
+		if f.global_position.distance_squared_to(cam_pos) <= prop_lod_dist_sq:
+			var fl := 0.85 + sin(_elapsed * 9.5 + float(b["phase"])) * 0.22
+			f.scale = Vector3(fl, 0.9 + sin(_elapsed * 12.0 + float(b["phase"])) * 0.25, fl)
 	for s in _shards:
 		var sn: Node3D = s["node"]
 		sn.position.y = float(s["base_y"]) + sin(_elapsed * 0.42 + float(s["phase"])) * 1.8
@@ -880,9 +906,10 @@ func tick(dt: float, mode: String) -> void:
 	for l in loot_items:
 		if not l["active"]: continue
 		var ln: Node3D = l["node"]
-		ln.position.y = 1.35 + sin(_elapsed * 2.6 + float(l["phase"])) * 0.24
-		ln.rotation.y += dt * 1.4
-		(l["ring"] as Node3D).rotation.x += dt * 2.2
+		if ln.global_position.distance_squared_to(cam_pos) <= prop_lod_dist_sq:
+			ln.position.y = 1.35 + sin(_elapsed * 2.6 + float(l["phase"])) * 0.24
+			ln.rotation.y += dt * 1.4
+			(l["ring"] as Node3D).rotation.x += dt * 2.2
 
 	if mode == "practice": return
 	var timer: float = storm["timer"]
