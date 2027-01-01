@@ -239,6 +239,53 @@ func _build_arena() -> void:
 
 		_obstacles.append(Vector3(px, pz, 2.6))
 
+	# Stepped obsidian plinths & sloped ramps around the dais (showcases Foot IK & Ground Alignment!)
+	var step_mat := _pbr.build_pillar_stone_material()
+	for i in range(4):
+		var a := float(i) * (PI * 0.5) + PI * 0.25
+		var dist := 15.5
+		var rx := cos(a) * dist
+		var rz := sin(a) * dist
+
+		# Low broad platform
+		var plat := StaticBody3D.new()
+		plat.collision_layer = 1
+		plat.collision_mask = 0
+		plat.position = Vector3(rx, 0.35, rz)
+		plat.rotation.y = -a
+		add_child(plat)
+		var pm := MeshInstance3D.new()
+		var pbm := BoxMesh.new()
+		pbm.size = Vector3(5.0, 0.70, 5.2)
+		pm.mesh = pbm
+		pm.material_override = step_mat
+		plat.add_child(pm)
+		var pc := CollisionShape3D.new()
+		var pbs := BoxShape3D.new()
+		pbs.size = pbm.size
+		pc.shape = pbs
+		plat.add_child(pc)
+
+		# Smooth sloped stone ramp leading up onto each platform
+		var ramp := StaticBody3D.new()
+		ramp.collision_layer = 1
+		ramp.collision_mask = 0
+		var ramp_d := 11.4
+		ramp.position = Vector3(cos(a) * ramp_d, 0.22, sin(a) * ramp_d)
+		ramp.rotation = Vector3(0.0, -a, 0.19) # ~11 deg slope matching MAX_SLOPE_TILT_RAD
+		add_child(ramp)
+		var rm := MeshInstance3D.new()
+		var rbm := BoxMesh.new()
+		rbm.size = Vector3(3.8, 0.44, 4.6)
+		rm.mesh = rbm
+		rm.material_override = step_mat
+		ramp.add_child(rm)
+		var rc := CollisionShape3D.new()
+		var rbs := BoxShape3D.new()
+		rbs.size = rbm.size
+		rc.shape = rbs
+		ramp.add_child(rc)
+
 	# Animated arcane storm barrier wall
 	var storm_mat := ShaderMaterial.new()
 	storm_mat.shader = STORM_WALL_SHADER
@@ -520,6 +567,14 @@ func _spawn_fighter(id: String, name_str: String, is_player: bool, pos: Vector3,
 		model.position.y = 1.0
 		root.add_child(model)
 
+	# Attach Foot IK, Ground Alignment, Head Look-At, Spring Bones & Cloth Collision rig
+	var rig: CharacterRigController = null
+	if res:
+		rig = CharacterRigController.new()
+		rig.name = "CharacterRig"
+		root.add_child(rig)
+		rig.setup(root, model, id)
+
 	# Glowing ground aura ring under fighter
 	var aura := MeshInstance3D.new()
 	var ar := TorusMesh.new()
@@ -564,6 +619,7 @@ func _spawn_fighter(id: String, name_str: String, is_player: bool, pos: Vector3,
 		"root": root,
 		"model": model,
 		"anim": anim,
+		"rig": rig,
 		"shield_mesh": sh_mesh,
 		"pos": pos,
 		"vel": Vector3.ZERO,
@@ -844,11 +900,11 @@ func _update_fighters(dt: float) -> void:
 			(f.shield_mesh.material_override as ShaderMaterial).set_shader_parameter("overcharge", 1.0 if f.inf_shield_timer > 0.0 else 0.0)
 
 		# Multi-clip skeletal animation switcher with speed coupling
+		var hspd := Vector2(f.vel.x, f.vel.z).length()
 		if f.anim:
 			if f.anim_lock > 0.0:
 				f.anim_lock -= dt
 			else:
-				var hspd := Vector2(f.vel.x, f.vel.z).length()
 				var target := "Idle"
 				var spd_scale := 1.0
 				if f.fly_timer > 0.0 and f.anim.has_animation("Fly_Hover"):
@@ -864,6 +920,23 @@ func _update_fighters(dt: float) -> void:
 				f.anim.speed_scale = spd_scale
 				if f.anim.current_animation != target and f.anim.has_animation(target):
 					f.anim.play(target, 0.16)
+
+		# Update procedural rig: Foot IK, Ground Alignment, Head Look-At, Spring Bones & Cloth Collision
+		if f.rig != null:
+			var look_pos := Vector3.ZERO
+			var has_target := false
+			var best_d := 46.0
+			for o in _fighters:
+				if not o.alive or o == f or o.dim_timer > 0.0: continue
+				var d: float = f.pos.distance_to(o.pos)
+				if d < best_d:
+					best_d = d
+					look_pos = o.pos + Vector3(0.0, 1.92, 0.0)
+					has_target = true
+			if not has_target and f.is_player:
+				look_pos = _cam.global_position + (-_cam.global_transform.basis.z * 20.0)
+				has_target = true
+			(f.rig as CharacterRigController).update_physics(dt, look_pos, has_target, body.is_on_floor(), f.fly_timer > 0.0 or f.sky_dropping, hspd)
 
 		# Storm damage
 		if _selected_mode != "practice" and Vector2(f.pos.x, f.pos.z).length() > _storm_radius:
@@ -965,6 +1038,8 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 						var old_p: Vector3 = f.pos
 						f.pos = o.pos
 						o.pos = old_p
+						if f.rig != null: (f.rig as CharacterRigController).reset_spring()
+						if o.rig != null: (o.rig as CharacterRigController).reset_spring()
 						var lock_yaw := atan2(-(old_p.x - f.pos.x), -(old_p.z - f.pos.z))
 						f.yaw = lock_yaw
 						if f.is_player: _cam_yaw = lock_yaw; _cam_ready = false
