@@ -3,25 +3,94 @@ extends Node
 
 # Procedural Web Audio synthesizer ported 1:1 from src/audio.js to Godot 4.8 AudioStreamWAV.
 # Zero external audio files required — synthesizes crisp 22050 Hz PCM waveforms once at startup.
+# Strict 10-Voice Limiter: caps concurrent playback at MAX_VOICES (10) with priority + age voice stealing.
 
 const RATE := 22050
-const POOL_SIZE := 14
+const MAX_VOICES := 10
+const MAX_FOOTSTEP_VOICES := 2
+const SFX_BUS_NAME := "SFX_Limited"
+
+const SFX_PRIORITY := {
+	"victory": 100,
+	"defeat": 100,
+	"elimination": 95,
+	"ult_doom": 90,
+	"ult_empress": 90,
+	"void_pulse": 88,
+	"heavy_doom": 75,
+	"heavy_empress": 75,
+	"dim_swap": 72,
+	"shield": 68,
+	"crit": 66,
+	"pickup": 65,
+	"ui_click": 64,
+	"explosion": 58,
+	"shoot_doom": 52,
+	"shoot_empress": 52,
+	"dash": 50,
+	"hit": 48,
+	"land": 35,
+	"step_heavy": 20,
+	"step_light": 18,
+}
+
+const SFX_COOLDOWN_MS := {
+	"explosion": 75,
+	"step_heavy": 50,
+	"step_light": 50,
+	"hit": 35,
+	"crit": 35,
+}
 
 var enabled := true
 var _sounds: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
-var _cursor := 0
-var _last_explosion_ms := 0
+var _voice_sfx: Array[String] = []
+var _voice_prio: Array[int] = []
+var _voice_start_ms: Array[int] = []
+var _last_play_ms: Dictionary = {}
+var _bus_name := "Master"
 var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_rng.seed = 9001
-	for i in range(POOL_SIZE):
+	_setup_sfx_bus()
+	for i in range(MAX_VOICES):
 		var p := AudioStreamPlayer.new()
+		p.max_polyphony = 1
+		p.bus = _bus_name
 		p.volume_db = -5.0
 		add_child(p)
 		_players.append(p)
+		_voice_sfx.append("")
+		_voice_prio.append(0)
+		_voice_start_ms.append(0)
 	_bake_all()
+
+func _setup_sfx_bus() -> void:
+	var idx := AudioServer.get_bus_index(SFX_BUS_NAME)
+	if idx == -1:
+		AudioServer.add_bus()
+		idx = AudioServer.bus_count - 1
+		AudioServer.set_bus_name(idx, SFX_BUS_NAME)
+		AudioServer.set_bus_send(idx, "Master")
+		var comp := AudioEffectCompressor.new()
+		comp.threshold = -4.0
+		comp.ratio = 12.0
+		comp.attack_us = 50.0
+		comp.release_ms = 90.0
+		AudioServer.add_bus_effect(idx, comp)
+	_bus_name = SFX_BUS_NAME
+
+func get_max_voices() -> int:
+	return MAX_VOICES
+
+func get_active_voice_count() -> int:
+	var active := 0
+	for p in _players:
+		if p.playing:
+			active += 1
+	return active
 
 func _bake_all() -> void:
 	_sounds["shoot_doom"] = _mix([
@@ -104,20 +173,88 @@ func _bake_all() -> void:
 	])
 	_sounds["ui_click"] = _mix([_tone("sin", 680.0, 960.0, 0.05, 0.16)])
 
-func play_sfx(sfx_name: String, pitch_jitter := 0.05, vol_offset_db := 0.0) -> void:
-	if not enabled or not _sounds.has(sfx_name):
-		return
-	if sfx_name == "explosion":
-		var now_ms := Time.get_ticks_msec()
-		if now_ms - _last_explosion_ms < 75:
-			return
-		_last_explosion_ms = now_ms
-	var p := _players[_cursor]
-	_cursor = (_cursor + 1) % POOL_SIZE
+# Allocates one of the 10 hardware/mixer voices, stealing the lowest-priority (and oldest)
+# voice when all 10 slots are active, or rejecting low-priority spam if all 10 voices outrank it.
+func _acquire_voice(sfx_name: String, incoming_prio: int, now_ms: int) -> int:
+	var is_step := sfx_name == "step_light" or sfx_name == "step_heavy"
+	if is_step:
+		var step_count := 0
+		var oldest_step_idx := -1
+		var oldest_step_ms := 2147483647
+		for i in range(MAX_VOICES):
+			if _players[i].playing and (_voice_sfx[i] == "step_light" or _voice_sfx[i] == "step_heavy"):
+				step_count += 1
+				if _voice_start_ms[i] < oldest_step_ms:
+					oldest_step_ms = _voice_start_ms[i]
+					oldest_step_idx = i
+		if step_count >= MAX_FOOTSTEP_VOICES and oldest_step_idx >= 0:
+			return oldest_step_idx
+
+	# 1. Prefer any idle voice slot (0..9)
+	for i in range(MAX_VOICES):
+		if not _players[i].playing:
+			return i
+
+	# 2. All 10 voices busy: if >= 2 voices are already playing this exact sound, steal the oldest duplicate
+	var same_count := 0
+	var oldest_same_idx := -1
+	var oldest_same_ms := 2147483647
+	for i in range(MAX_VOICES):
+		if _voice_sfx[i] == sfx_name:
+			same_count += 1
+			if _voice_start_ms[i] < oldest_same_ms:
+				oldest_same_ms = _voice_start_ms[i]
+				oldest_same_idx = i
+	if same_count >= 2 and oldest_same_idx >= 0:
+		return oldest_same_idx
+
+	# 3. Priority + age voice stealing across all 10 voices
+	var victim_idx := -1
+	var lowest_prio := 999999
+	var oldest_ms := 2147483647
+	for i in range(MAX_VOICES):
+		var vp := _voice_prio[i]
+		var vs := _voice_start_ms[i]
+		if vp < lowest_prio or (vp == lowest_prio and vs < oldest_ms):
+			lowest_prio = vp
+			oldest_ms = vs
+			victim_idx = i
+
+	# Reject incoming low-priority sound if every active voice has higher importance
+	if victim_idx < 0 or incoming_prio < lowest_prio:
+		return -1
+	return victim_idx
+
+func play_sfx(sfx_name: String, pitch_jitter := 0.05, vol_offset_db := 0.0) -> bool:
+	if not enabled or not _sounds.has(sfx_name) or _players.is_empty():
+		return false
+
+	var now_ms := Time.get_ticks_msec()
+	var min_gap_ms := int(SFX_COOLDOWN_MS.get(sfx_name, 18))
+	if _last_play_ms.has(sfx_name) and (now_ms - int(_last_play_ms[sfx_name])) < min_gap_ms:
+		return false
+
+	var prio := int(SFX_PRIORITY.get(sfx_name, 50))
+	var slot := _acquire_voice(sfx_name, prio, now_ms)
+	if slot < 0:
+		return false
+
+	_last_play_ms[sfx_name] = now_ms
+	var p := _players[slot]
+	if p.playing:
+		p.stop()
+
+	var active_after := mini(MAX_VOICES, get_active_voice_count() + 1)
+	var crowd_atten_db := -0.45 * float(maxi(0, active_after - 3))
+
+	_voice_sfx[slot] = sfx_name
+	_voice_prio[slot] = prio
+	_voice_start_ms[slot] = now_ms
 	p.stream = _sounds[sfx_name]
 	p.pitch_scale = 1.0 + _rng.randf_range(-pitch_jitter, pitch_jitter)
-	p.volume_db = -5.0 + vol_offset_db
+	p.volume_db = -5.0 + vol_offset_db + crowd_atten_db
 	p.play()
+	return true
 
 func shoot(is_doom: bool) -> void: play_sfx("shoot_doom" if is_doom else "shoot_empress", 0.08, -2.5)
 func heavy(is_doom: bool) -> void: play_sfx("heavy_doom" if is_doom else "heavy_empress", 0.04, 1.0)
