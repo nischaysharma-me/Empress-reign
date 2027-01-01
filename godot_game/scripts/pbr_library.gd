@@ -103,7 +103,7 @@ func create_stone_pbr(base_col := Color(0.13, 0.16, 0.22), mortar_col := Color(0
 			a.fill_rect(Rect2i(tx * step + 4, ty * step + 4, step - 8, step - 8), tcol)
 			var hv := _rng.randf_range(0.74, 0.90)
 			h.fill_rect(Rect2i(tx * step + 4, ty * step + 4, step - 8, step - 8), Color(hv, hv, hv))
-			var rv := _rng.randf_range(0.45, 0.67)
+			var rv := _rng.randf_range(0.84, 0.96)
 			r.fill_rect(Rect2i(tx * step + 4, ty * step + 4, step - 8, step - 8), Color(rv, rv, rv))
 
 	for _i in range(1800):
@@ -538,17 +538,19 @@ func _apply_recursive(node: Node, char_id: String, is_clone: bool, mat_cache: Di
 func build_arena_stone_material(repeat := Vector3(16, 16, 1)) -> StandardMaterial3D:
 	var s := _get_cached("arenaStone", func(): return create_stone_pbr(Color(0.14, 0.17, 0.23), Color(0.05, 0.06, 0.09)))
 	var mat := StandardMaterial3D.new()
-	_apply_set(mat, s, repeat, 1.6)
-	mat.metallic = 0.15
-	mat.roughness = 0.78
+	_apply_set(mat, s, repeat, 0.45)
+	mat.roughness_texture = null
+	mat.metallic = 0.04
+	mat.roughness = 0.88
 	return mat
 
 func build_pillar_stone_material() -> StandardMaterial3D:
 	var s := _get_cached("pillarStone", func(): return create_stone_pbr(Color(0.11, 0.13, 0.18), Color(0.04, 0.05, 0.07)))
 	var mat := StandardMaterial3D.new()
-	_apply_set(mat, s, Vector3(2, 4, 1), 1.8)
-	mat.metallic = 0.35
-	mat.roughness = 0.60
+	_apply_set(mat, s, Vector3(2, 4, 1), 0.58)
+	mat.roughness_texture = null
+	mat.metallic = 0.10
+	mat.roughness = 0.82
 	return mat
 
 func build_forged_metal_material() -> StandardMaterial3D:
@@ -585,9 +587,9 @@ func build_citadel_environment() -> Environment:
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.12
 	env.glow_enabled = true
-	env.glow_intensity = 0.55
-	env.glow_strength = 0.95
-	env.glow_bloom = 0.22
+	env.glow_intensity = 0.35
+	env.glow_strength = 0.80
+	env.glow_bloom = 0.08
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.09, 0.12, 0.20)
