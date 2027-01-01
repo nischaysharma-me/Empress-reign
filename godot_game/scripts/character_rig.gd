@@ -28,9 +28,16 @@ var _look_target: Marker3D
 
 # Bone indices
 var _idx_hips := -1
+var _idx_spine := -1
 var _idx_chest := -1
 var _idx_neck := -1
 var _idx_head := -1
+var _idx_upper_arm_l := -1
+var _idx_forearm_l := -1
+var _idx_hand_l := -1
+var _idx_upper_arm_r := -1
+var _idx_forearm_r := -1
+var _idx_hand_r := -1
 var _idx_thigh_l := -1
 var _idx_thigh_r := -1
 var _idx_shin_l := -1
@@ -39,6 +46,12 @@ var _idx_foot_l := -1
 var _idx_foot_r := -1
 var _cape_indices: Array[int] = []
 var _cape_chain_name := ""
+
+# Layered upper-body combat animation state (never freezes legs during Walk/Run/Jump!)
+var _atk_kind := ""          # "" | "primary" | "heavy" | "ult" | "cast"
+var _atk_t := 0.0
+var _atk_dur := 0.30
+var _atk_side := 1.0         # +1.0 = Left hand (+X), -1.0 = Right hand (-X)
 
 # Ground ray state
 var _rest_foot_l_y := 0.095
@@ -85,9 +98,16 @@ func setup(owner_body: CharacterBody3D, model_root: Node3D, char_id: String) -> 
 	_skel.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_PHYSICS
 
 	_idx_hips = _skel.find_bone("Hips")
+	_idx_spine = _skel.find_bone("Spine")
 	_idx_chest = _skel.find_bone("Chest")
 	_idx_neck = _skel.find_bone("Neck")
 	_idx_head = _skel.find_bone("Head")
+	_idx_upper_arm_l = _skel.find_bone("UpperArm_L")
+	_idx_forearm_l = _skel.find_bone("Forearm_L")
+	_idx_hand_l = _skel.find_bone("Hand_L")
+	_idx_upper_arm_r = _skel.find_bone("UpperArm_R")
+	_idx_forearm_r = _skel.find_bone("Forearm_R")
+	_idx_hand_r = _skel.find_bone("Hand_R")
 	_idx_thigh_l = _skel.find_bone("Thigh_L")
 	_idx_thigh_r = _skel.find_bone("Thigh_R")
 	_idx_shin_l = _skel.find_bone("Shin_L")
@@ -148,12 +168,49 @@ func reset_spring() -> void:
 		_prev_pos = _owner_body.global_position
 		_prev_yaw = _owner_body.rotation.y
 
+# Triggers a snappy, re-triggerable upper-body combat animation layered cleanly over Walk/Run/Jump!
+func trigger_attack(kind: String) -> void:
+	_atk_kind = kind
+	_atk_t = 0.0
+	match kind:
+		"primary":
+			_atk_dur = 0.30
+			_atk_side = -_atk_side
+			_cape_pitch_vel += 0.85
+			_cape_roll_vel += _atk_side * 0.65
+		"heavy":
+			_atk_dur = 0.56
+			_cape_pitch_vel += 2.1
+		"ult":
+			_atk_dur = 0.86
+			_cape_pitch_vel += 3.2
+		"cast":
+			_atk_dur = 0.46
+			_cape_pitch_vel += 1.4
+		_:
+			_atk_dur = 0.30
+
+# Returns the active casting hand's world position (for authentic palm fireball spawning!)
+func get_cast_hand_world(fallback: Vector3) -> Vector3:
+	if not _initialized or _skel == null:
+		return fallback
+	var b_idx := _idx_hand_l if _atk_side > 0.0 else _idx_hand_r
+	if b_idx < 0:
+		return fallback
+	return _skel.global_transform * _skel.get_bone_global_pose(b_idx).origin
+
 func update_physics(dt: float, world_look_pos: Vector3, has_target: bool, grounded: bool, airborne_power: bool, hspeed: float) -> void:
 	if not _initialized or _owner_body == null or _skel == null:
 		return
 	_last_dt = maxf(0.001, dt)
 	_desired_look_world = world_look_pos
 	_has_look_target = has_target
+
+	if _atk_kind != "":
+		_atk_t += dt
+		if _atk_t >= _atk_dur:
+			_atk_kind = ""
+			_atk_t = 0.0
 
 	# Only apply Ground Alignment & Foot IK smoothly when standing/walking on solid ground
 	# (Fade softly during fast sprint so full athletic Run stride shines cleanly!)
@@ -275,9 +332,150 @@ func _apply_rig_modification() -> void:
 		if _idx_thigh_r >= 0 and _idx_shin_r >= 0 and _idx_foot_r >= 0 and _hit_r:
 			_solve_leg_vertical_ik(_idx_thigh_r, _idx_shin_r, _idx_foot_r, _hit_pos_r, _hit_norm_r, _rest_foot_r_y)
 
-	# 3. One-Sided Damped Cloth Spring & Collision (guaranteed NEVER to clip through chest/legs/floor!)
+	# 3. Layered Upper-Body Combat Animation (arms & torso punch/cast while legs keep running!)
+	if _atk_kind != "":
+		_apply_upper_body_attack()
+
+	# 4. One-Sided Damped Cloth Spring & Collision (guaranteed NEVER to clip through chest/legs/floor!)
 	if not _cape_indices.is_empty():
 		_apply_cloth_spring_and_collision()
+
+# Applies skeleton-space delta rotations to Spine, Chest, UpperArms & Forearms so characters
+# thrust their casting hands toward the target without freezing legs or inverting sleeve cuffs!
+func _rotate_bone_skel_space(bone_idx: int, skel_delta: Basis) -> void:
+	if bone_idx < 0:
+		return
+	var p_idx := _skel.get_bone_parent(bone_idx)
+	var p_gb := _skel.get_bone_global_pose(p_idx).basis.orthonormalized() if p_idx >= 0 else Basis.IDENTITY
+	var c_gb := _skel.get_bone_global_pose(bone_idx).basis.orthonormalized()
+	var t_gb := (skel_delta * c_gb).orthonormalized()
+	_skel.set_bone_pose_rotation(bone_idx, (p_gb.inverse() * t_gb).get_rotation_quaternion().normalized())
+
+func _quat_from_to_safe(from_v: Vector3, to_v: Vector3) -> Quaternion:
+	var a := from_v.normalized()
+	var b := to_v.normalized()
+	var d := a.dot(b)
+	if d >= 0.9999:
+		return Quaternion.IDENTITY
+	if d <= -0.9999:
+		var ortho := Vector3.RIGHT if absf(a.x) < 0.9 else Vector3.UP
+		return Quaternion(a.cross(ortho).normalized(), PI)
+	return Quaternion(a, b).normalized()
+
+# Aims UpperArm (+Y) and Forearm (+Y) cleanly toward skeleton-space target directions using
+# twist-free shortest-arc rotations, regardless of whether Idle, Walk, Run, or Fly_Hover is playing!
+func _aim_arm_chain(ua_idx: int, fa_idx: int, ua_dir: Vector3, fa_dir: Vector3, weight: float) -> void:
+	var w := clampf(weight, 0.0, 1.0)
+	if ua_idx < 0 or w <= 0.001:
+		return
+	var p_ua := _skel.get_bone_parent(ua_idx)
+	var p_ua_gb := _skel.get_bone_global_pose(p_ua).basis.orthonormalized() if p_ua >= 0 else Basis.IDENTITY
+	var cur_ua_gb := _skel.get_bone_global_pose(ua_idx).basis.orthonormalized()
+	var q_ua := Quaternion.IDENTITY.slerp(_quat_from_to_safe(cur_ua_gb.y, ua_dir), w)
+	var new_ua_gb := (Basis(q_ua) * cur_ua_gb).orthonormalized()
+	_skel.set_bone_pose_rotation(ua_idx, (p_ua_gb.inverse() * new_ua_gb).get_rotation_quaternion().normalized())
+
+	if fa_idx >= 0:
+		var cur_fa_gb := _skel.get_bone_global_pose(fa_idx).basis.orthonormalized()
+		var q_fa := Quaternion.IDENTITY.slerp(_quat_from_to_safe(cur_fa_gb.y, fa_dir), w)
+		var new_fa_gb := (Basis(q_fa) * cur_fa_gb).orthonormalized()
+		_skel.set_bone_pose_rotation(fa_idx, (new_ua_gb.inverse() * new_fa_gb).get_rotation_quaternion().normalized())
+
+func _get_aim_pitch_y() -> float:
+	if not _has_look_target or _skel == null:
+		return 0.0
+	var local_t := _skel.to_local(_desired_look_world) - Vector3(0.0, 1.36, 0.0)
+	if local_t.length_squared() < 0.25:
+		return 0.0
+	return clampf(local_t.normalized().y, -0.42, 0.48)
+
+func _apply_upper_body_attack() -> void:
+	var p := clampf(_atk_t / maxf(0.05, _atk_dur), 0.0, 1.0)
+	var aim_y := _get_aim_pitch_y()
+
+	if _atk_kind == "primary":
+		# Explosive whip-snap forward gauntlet/palm blast (peaks 0.18..0.34, smooth athletic recovery)
+		var w := 0.0
+		if p < 0.18:
+			var k := p / 0.18
+			w = 1.0 - pow(1.0 - k, 3.0)
+		elif p < 0.34:
+			w = 1.0 - 0.10 * ((p - 0.18) / 0.16)
+		else:
+			var k := (p - 0.34) / 0.66
+			w = 0.90 * pow(1.0 - k, 1.75)
+
+		# Shoulder torque into active casting hand (+1 = Left +X, -1 = Right -X)
+		var yaw_twist := -_atk_side * 0.34 * w
+		var fwd_lean := 0.13 * w
+		_rotate_bone_skel_space(_idx_spine, Basis(Vector3.UP, yaw_twist * 0.42) * Basis(Vector3.RIGHT, fwd_lean * 0.45))
+		_rotate_bone_skel_space(_idx_chest, Basis(Vector3.UP, yaw_twist * 0.58) * Basis(Vector3.RIGHT, fwd_lean * 0.55))
+
+		var s := _atk_side
+		var fire_ua := Vector3(s * 0.16, -0.06 + aim_y * 0.75, 0.98).normalized()
+		var fire_fa := Vector3(-s * 0.05, 0.04 + aim_y, 0.998).normalized()
+		var guard_ua := Vector3(-s * 0.54, -0.66, -0.46).normalized()
+		var guard_fa := Vector3(s * 0.24, 0.32, 0.91).normalized()
+
+		if s > 0.0:
+			_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, fire_ua, fire_fa, w)
+			_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, guard_ua, guard_fa, w * 0.65)
+		else:
+			_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, fire_ua, fire_fa, w)
+			_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, guard_ua, guard_fa, w * 0.65)
+
+	elif _atk_kind == "heavy":
+		# 0..0.22: coiled wind-up draw; 0.22..0.46: twin-palm forward cannon slam; 0.46..1.0: settle
+		if p < 0.22:
+			var g := sin((p / 0.22) * PI * 0.5)
+			_rotate_bone_skel_space(_idx_spine, Basis(Vector3.RIGHT, -0.08 * g))
+			_rotate_bone_skel_space(_idx_chest, Basis(Vector3.RIGHT, -0.12 * g))
+			_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, Vector3(0.58, -0.52, -0.55), Vector3(-0.24, 0.38, 0.88), g * 0.85)
+			_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, Vector3(-0.58, -0.52, -0.55), Vector3(0.24, 0.38, 0.88), g * 0.85)
+		else:
+			var b := 0.0
+			if p < 0.44:
+				var k := (p - 0.22) / 0.22
+				b = 1.0 - pow(1.0 - k, 3.0)
+			else:
+				var k := (p - 0.44) / 0.56
+				b = pow(1.0 - k, 1.8)
+			var lean := 0.22 * b
+			_rotate_bone_skel_space(_idx_spine, Basis(Vector3.RIGHT, lean * 0.45))
+			_rotate_bone_skel_space(_idx_chest, Basis(Vector3.RIGHT, lean * 0.65))
+			var ua_l := Vector3(0.18, -0.05 + aim_y * 0.75, 0.98).normalized()
+			var fa_l := Vector3(-0.08, 0.05 + aim_y, 0.99).normalized()
+			var ua_r := Vector3(-0.18, -0.05 + aim_y * 0.75, 0.98).normalized()
+			var fa_r := Vector3(0.08, 0.05 + aim_y, 0.99).normalized()
+			_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, ua_l, fa_l, b)
+			_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, ua_r, fa_r, b)
+
+	elif _atk_kind == "ult":
+		# 0..0.24: cross-chest arcane compression; 0.24..0.58: heroic wide V-surge (safe cuff elevation!)
+		if p < 0.24:
+			var g := sin((p / 0.24) * PI * 0.5)
+			_rotate_bone_skel_space(_idx_spine, Basis(Vector3.RIGHT, 0.07 * g))
+			_rotate_bone_skel_space(_idx_chest, Basis(Vector3.RIGHT, 0.11 * g))
+			_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, Vector3(0.24, -0.42, 0.87), Vector3(-0.70, 0.36, 0.61), g * 0.90)
+			_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, Vector3(-0.24, -0.42, 0.87), Vector3(0.70, 0.36, 0.61), g * 0.90)
+		else:
+			var b := 0.0
+			if p < 0.54:
+				var k := (p - 0.24) / 0.30
+				b = 1.0 - pow(1.0 - k, 3.0)
+			else:
+				var k := (p - 0.54) / 0.46
+				b = pow(1.0 - k, 1.7)
+			_rotate_bone_skel_space(_idx_spine, Basis(Vector3.RIGHT, -0.09 * b))
+			_rotate_bone_skel_space(_idx_chest, Basis(Vector3.RIGHT, -0.14 * b))
+			_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, Vector3(0.74, 0.12, 0.66), Vector3(0.56, 0.24, 0.79), b)
+			_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, Vector3(-0.74, 0.12, 0.66), Vector3(-0.56, 0.24, 0.79), b)
+
+	elif _atk_kind == "cast":
+		var w := sin(p * PI)
+		_rotate_bone_skel_space(_idx_chest, Basis(Vector3.RIGHT, -0.08 * w))
+		_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, Vector3(0.42, 0.04, 0.90), Vector3(0.18, 0.28, 0.94), w * 0.92)
+		_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, Vector3(-0.42, 0.04, 0.90), Vector3(-0.18, 0.28, 0.94), w * 0.92)
 
 # Analytical twist-free vertical 2-bone IK:
 # Only shifts knee pitch strictly along the leg's EXISTING anatomical thigh->shin->foot bend plane!

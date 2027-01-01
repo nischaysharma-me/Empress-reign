@@ -26,6 +26,11 @@ window/stretch/aspect="expand"
 3d/physics_engine="Jolt Physics"
 common/physics_ticks_per_second=60
 3d/default_gravity=24.0
+jolt_physics_3d/simulation/continuous_cd_movement_threshold=0.35
+jolt_physics_3d/simulation/continuous_cd_max_penetration=0.1
+jolt_physics_3d/queries/use_enhanced_internal_edge_removal=true
+jolt_physics_3d/motion_queries/use_enhanced_internal_edge_removal=true
+jolt_physics_3d/motion_queries/recovery_iterations=6
 
 [rendering]
 

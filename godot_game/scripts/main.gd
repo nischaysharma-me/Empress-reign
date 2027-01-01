@@ -53,10 +53,13 @@ var _golems: Array[Dictionary] = []
 var _voids: Array[Dictionary] = []
 var _showcase_root: Node3D
 
-# MultiMesh pooled glowing fireballs (1 draw call for all 140!)
+# MultiMesh pooled glowing fireballs (1 draw call for all 140!) + zero-GC CCD queries
 var _proj_mm: MultiMesh
 var _proj_data: Array[Dictionary] = []
 var _proj_cursor := 0
+var _ccd_sphere: SphereShape3D
+var _ccd_shape_q: PhysicsShapeQueryParameters3D
+var _ccd_ray_q: PhysicsRayQueryParameters3D
 
 func _ready() -> void:
 	_auto_fire = DisplayServer.is_touchscreen_available()
@@ -134,7 +137,16 @@ func _build_projectile_pool() -> void:
 	for i in range(MAX_PROJECTILES):
 		_proj_mm.set_instance_transform(i, hidden)
 		_proj_mm.set_instance_color(i, Color.WHITE)
-		_proj_data.append({"active": false, "pos": Vector3.ZERO, "vel": Vector3.ZERO, "life": 0.0, "dmg": 18.0, "radius": 0.45, "splash": 0.0, "owner": null, "color": Color.WHITE})
+		_proj_data.append({"active": false, "pos": Vector3.ZERO, "safe_origin": Vector3.ZERO, "first_tick": false, "vel": Vector3.ZERO, "life": 0.0, "dmg": 18.0, "radius": 0.45, "splash": 0.0, "owner": null, "shooter_body": null, "color": Color.WHITE})
+
+	# Pre-allocate reusable Continuous Collision Detection (CCD) swept-sphere & ray queries
+	_ccd_sphere = SphereShape3D.new()
+	_ccd_sphere.radius = 0.35
+	_ccd_shape_q = PhysicsShapeQueryParameters3D.new()
+	_ccd_shape_q.shape = _ccd_sphere
+	_ccd_shape_q.collision_mask = 3
+	_ccd_ray_q = PhysicsRayQueryParameters3D.new()
+	_ccd_ray_q.collision_mask = 3
 
 func _build_camera() -> void:
 	_cam = Camera3D.new()
@@ -357,8 +369,12 @@ func _spawn_fighter(id: String, is_player: bool, pos: Vector3, yaw: float, sky_d
 		"heavy_cd": 0.0,
 		"ult_cd": 0.0,
 		"sig_cds": [0.0, 0.0, 0.0, 0.0, 0.0],
-		"sig_max_cds": [20.0, 8.0, 5.0, 18.0, 18.0] if id == "doom" else [12.0, 10.0, 16.0, 5.5, 18.0],
+		"sig_max_cds": [20.0, 8.0, 5.0, 18.0, 18.0] if id == "doom" else ([9.0, 8.0, 6.0, 14.0, 16.0] if id == "iron_man" else [12.0, 10.0, 16.0, 5.5, 18.0]),
 		"anim_lock": 0.0,
+		"atk_kind": "",
+		"atk_t": 0.0,
+		"atk_dur": 0.30,
+		"atk_side": 1.0,
 		"ai_strafe": 1.0 if randf() > 0.5 else -1.0,
 		"ai_timer": randf_range(1.0, 2.5),
 		"step_accum": 0.0,
@@ -583,10 +599,8 @@ func _update_fighters(dt: float) -> void:
 
 		if body.global_position.distance_squared_to(f["pos"]) > 0.04:
 			body.global_position = f["pos"]
-		body.velocity = v
-		body.move_and_slide()
+		f["vel"] = _move_character_ccd(body, v, dt)
 		f["pos"] = body.global_position
-		f["vel"] = body.velocity
 
 		var on_floor := body.is_on_floor()
 		if on_floor and not bool(f["was_floor"]):
@@ -611,30 +625,56 @@ func _update_fighters(dt: float) -> void:
 		var sq := maxf(0.0, float(f["squash"]) - dt * 1.4)
 		f["squash"] = sq
 		if f["anim"] != null:
-			# Rigged GLB Champions (Doom & Empress)
+			# Rigged GLB Champions (Doom & Empress): legs ALWAYS animate smoothly (attacks layer on upper body!)
 			var anim: AnimationPlayer = f["anim"]
-			if float(f["anim_lock"]) > 0.0:
-				f["anim_lock"] = float(f["anim_lock"]) - dt
-			else:
-				var target := "Idle"
-				var spd_sc := 1.0
-				if float(f["fly_timer"]) > 0.0 and anim.has_animation("Fly_Hover"): target = "Fly_Hover"
-				elif (f["sky_dropping"] or not on_floor) and anim.has_animation("Jump"): target = "Jump"
-				elif hspd >= 7.8 and anim.has_animation("Run"): target = "Run"; spd_sc = clampf(hspd / 11.5, 0.85, 1.38)
-				elif hspd >= 0.8 and anim.has_animation("Walk"): target = "Walk"; spd_sc = clampf(hspd / 5.5, 0.78, 1.35)
-				anim.speed_scale = spd_sc
-				if anim.current_animation != target and anim.has_animation(target):
-					anim.play(target, 0.16)
+			var target := "Idle"
+			var spd_sc := 1.0
+			if float(f["fly_timer"]) > 0.0 and anim.has_animation("Fly_Hover"): target = "Fly_Hover"
+			elif (f["sky_dropping"] or not on_floor) and anim.has_animation("Jump"): target = "Jump"
+			elif hspd >= 7.8 and anim.has_animation("Run"): target = "Run"; spd_sc = clampf(hspd / 11.5, 0.85, 1.38)
+			elif hspd >= 0.8 and anim.has_animation("Walk"): target = "Walk"; spd_sc = clampf(hspd / 5.5, 0.78, 1.35)
+			anim.speed_scale = spd_sc
+			if anim.current_animation != target and anim.has_animation(target):
+				anim.play(target, 0.16)
 			if sq > 0.01:
 				model.scale = Vector3(base_sc.x * (1.0 + sq * 0.35), base_sc.y * (1.0 - sq * 0.4), base_sc.z * (1.0 + sq * 0.35))
+			else:
+				model.scale = base_sc
 		else:
-			# Sculta 3D GLB Hybrid Creatures: lively hover/stride bob & forward sprint lean!
+			# Sculta 3D GLB Hybrid Creatures: hover/stride bob + snappy procedural attack lunge/twist/flare!
 			var cfg: Dictionary = f["cfg"]
 			var bob := sin(_elapsed * (5.2 if cfg["hover"] else 9.0)) * (0.20 if cfg["hover"] else minf(0.14, hspd * 0.014))
-			model.position.y = float(f["base_model_y"]) + bob + (0.28 if cfg["hover"] else 0.0)
-			model.rotation.x = clampf(hspd * 0.015, 0.0, 0.22)
-			model.rotation.z = sin(_elapsed * 7.0) * minf(0.08, hspd * 0.008)
-			model.scale = Vector3(base_sc.x * (1.0 + sq * 0.35), base_sc.y * (1.0 - sq * 0.35), base_sc.z * (1.0 + sq * 0.35))
+			var atk_pitch := 0.0
+			var atk_yaw := 0.0
+			var atk_z := 0.0
+			var atk_sc := 0.0
+			if f["atk_kind"] != "":
+				f["atk_t"] = float(f["atk_t"]) + dt
+				var ap := clampf(float(f["atk_t"]) / maxf(0.05, float(f["atk_dur"])), 0.0, 1.0)
+				if float(f["atk_t"]) >= float(f["atk_dur"]):
+					f["atk_kind"] = ""
+				else:
+					var pulse := sin(ap * PI)
+					match f["atk_kind"]:
+						"primary":
+							var snap := (1.0 - pow(1.0 - ap / 0.25, 3.0)) if ap < 0.25 else pow(1.0 - (ap - 0.25) / 0.75, 1.8)
+							atk_pitch = 0.22 * snap
+							atk_yaw = float(f["atk_side"]) * 0.24 * snap
+							atk_z = -0.26 * snap
+						"heavy":
+							var slam := -0.35 * sin((ap / 0.2) * PI * 0.5) if ap < 0.2 else sin(((ap - 0.2) / 0.8) * PI)
+							atk_pitch = 0.34 * slam
+							atk_z = -0.42 * maxf(0.0, slam)
+							atk_sc = 0.09 * maxf(0.0, slam)
+						"ult":
+							atk_pitch = -0.26 * pulse
+							atk_sc = 0.16 * pulse
+						_:
+							atk_pitch = 0.18 * pulse
+							atk_sc = 0.06 * pulse
+			model.position = Vector3(0.0, float(f["base_model_y"]) + bob + (0.28 if cfg["hover"] else 0.0), atk_z)
+			model.rotation = Vector3(-clampf(hspd * 0.015, 0.0, 0.22) - atk_pitch, float(cfg["model_rot_y"]) + atk_yaw, sin(_elapsed * 7.0) * minf(0.08, hspd * 0.008))
+			model.scale = Vector3(base_sc.x * (1.0 + sq * 0.35 + atk_sc), base_sc.y * (1.0 - sq * 0.35 + atk_sc), base_sc.z * (1.0 + sq * 0.35 + atk_sc))
 
 		# Alternating footstep dust + audio
 		if on_floor and hspd > 2.2:
@@ -735,25 +775,32 @@ func _try_primary(f: Dictionary) -> void:
 	if _drop_timer > 0.0 or f.is_empty() or not f["alive"] or float(f["primary_cd"]) > 0.0: return
 	var cfg: Dictionary = f["cfg"]
 	f["primary_cd"] = cfg["primary_cd"]
+	_trigger_attack_anim(f, "primary")
 	var dir := -_cam.global_transform.basis.z.normalized() if f["is_player"] else Vector3(-sin(f["yaw"]), 0, -cos(f["yaw"]))
+	var safe_core: Vector3 = f["pos"] + Vector3(0, 1.45, 0)
+	var muzzle: Vector3 = safe_core + dir * 1.18
+	if f["rig"] != null:
+		var hand_p := (f["rig"] as CharacterRigController).get_cast_hand_world(safe_core)
+		muzzle = hand_p + dir * 0.48
 	var dmg: float = 17.0 * float(f["damage_boost"])
-	_spawn_projectile(f["pos"] + Vector3(0, 1.55, 0) + dir * 1.25, dir * 60.0, dmg, 0.42, 0.0, f["accent"], f)
-	_play_one_shot(f, "Attack_Primary", 0.34)
+	_spawn_projectile(muzzle, dir * 60.0, dmg, 0.42, 0.0, f["accent"], f, safe_core, f["root"])
 	if f["is_player"]: _sfx.shoot(f["id"] == "doom")
 
 func _try_heavy(f: Dictionary) -> void:
 	if _drop_timer > 0.0 or f.is_empty() or not f["alive"] or float(f["heavy_cd"]) > 0.0: return
 	var cfg: Dictionary = f["cfg"]
 	f["heavy_cd"] = cfg["heavy_cd"]
+	_trigger_attack_anim(f, "heavy")
 	var dir := -_cam.global_transform.basis.z.normalized() if f["is_player"] else Vector3(-sin(f["yaw"]), 0, -cos(f["yaw"]))
+	var safe_core: Vector3 = f["pos"] + Vector3(0, 1.50, 0)
 	var dmg: float = 38.0 * float(f["damage_boost"])
-	_spawn_projectile(f["pos"] + Vector3(0, 1.55, 0) + dir * 1.45, dir * 44.0, dmg, 0.78, 7.0, f["accent"].lerp(Color.WHITE, 0.25), f)
-	_play_one_shot(f, "Attack_Heavy", 0.52)
+	_spawn_projectile(safe_core + dir * 1.35, dir * 44.0, dmg, 0.78, 7.0, f["accent"].lerp(Color.WHITE, 0.25), f, safe_core, f["root"])
 	if f["is_player"]: _sfx.heavy(f["id"] == "doom"); _shake = 0.24
 
 func _try_dash(f: Dictionary) -> void:
 	if _drop_timer > 0.0 or f.is_empty() or not f["alive"] or (f["is_player"] and _dash_cd > 0.0): return
 	if f["is_player"]: _dash_cd = 4.0
+	_trigger_attack_anim(f, "cast")
 	var dir := Vector3(-sin(f["yaw"]), 0, -cos(f["yaw"]))
 	f["vel"] = Vector3(dir.x * 34.0, 2.2, dir.z * 34.0)
 	_vfx.shockwave(f["pos"], f["accent"], 3.8, 0.35)
@@ -762,13 +809,14 @@ func _try_dash(f: Dictionary) -> void:
 func _try_ult(f: Dictionary) -> void:
 	if _drop_timer > 0.0 or f.is_empty() or not f["alive"] or float(f["ult_cd"]) > 0.0: return
 	f["ult_cd"] = (f["cfg"] as Dictionary)["ult_cd"]
+	_trigger_attack_anim(f, "ult")
+	var safe_core: Vector3 = f["pos"] + Vector3(0, 1.45, 0)
 	for i in range(14):
 		var a := (float(i) / 14.0) * TAU
 		var d := Vector3(cos(a), 0, sin(a))
-		_spawn_projectile(f["pos"] + Vector3(0, 1.45, 0), d * 42.0, 32.0 * float(f["damage_boost"]), 0.62, 5.5, f["accent"], f)
+		_spawn_projectile(safe_core + d * 0.65, d * 42.0, 32.0 * float(f["damage_boost"]), 0.62, 5.5, f["accent"], f, safe_core, f["root"])
 	_vfx.burst(f["pos"] + Vector3(0, 1.3, 0), f["accent"], true)
 	_vfx.shockwave(f["pos"], f["accent"], 12.0, 0.65)
-	_play_one_shot(f, "Attack_Ult", 0.72)
 	if f["is_player"]:
 		_sfx.ult(f["id"] == "doom")
 		_shake = 0.45
@@ -781,6 +829,7 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 	if _drop_timer > 0.0 or f.is_empty() or not f["alive"]: return
 	var cds: Array = f["sig_cds"]
 	if float(cds[idx]) > 0.0: return
+	_trigger_attack_anim(f, "heavy" if idx == 2 or idx == 3 else "cast")
 	if f["id"] == "doom":
 		match idx:
 			0: # VOID (-60 dmg, knockback, 20s CD)
@@ -815,8 +864,10 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 			2: # FIREBALL x3
 				cds[2] = 5.0
 				var base := -_cam.global_transform.basis.z.normalized() if f["is_player"] else Vector3(-sin(f["yaw"]), 0, -cos(f["yaw"]))
+				var safe_c: Vector3 = f["pos"] + Vector3(0, 1.5, 0)
 				for k in [-1, 0, 1]:
-					_spawn_projectile(f["pos"] + Vector3(0, 1.5, 0), base.rotated(Vector3.UP, k * 0.22) * 50.0, 34.0, 0.65, 6.0, Color(0.3, 1.0, 0.6), f)
+					var d := base.rotated(Vector3.UP, k * 0.22)
+					_spawn_projectile(safe_c + d * 1.15, d * 50.0, 34.0, 0.65, 6.0, Color(0.3, 1.0, 0.6), f, safe_c, f["root"])
 				if f["is_player"]: _sfx.heavy(true)
 			3: # CLONE (deploys 2 animated Doombot clones emerging smoothly out of Doom's armor!)
 				cds[3] = 18.0
@@ -873,22 +924,71 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 			3: # FIREBALL x5
 				cds[3] = 5.5
 				var base := -_cam.global_transform.basis.z.normalized() if f["is_player"] else Vector3(-sin(f["yaw"]), 0, -cos(f["yaw"]))
+				var safe_c: Vector3 = f["pos"] + Vector3(0, 1.5, 0)
 				for k in [-2, -1, 0, 1, 2]:
-					_spawn_projectile(f["pos"] + Vector3(0, 1.5, 0), base.rotated(Vector3.UP, k * 0.16) * 54.0, 26.0, 0.52, 4.5, Color(1.0, 0.82, 0.4), f)
+					var d := base.rotated(Vector3.UP, k * 0.16)
+					_spawn_projectile(safe_c + d * 1.15, d * 54.0, 26.0, 0.52, 4.5, Color(1.0, 0.82, 0.4), f, safe_c, f["root"])
 				if f["is_player"]: _sfx.heavy(false)
 			4: # PHOENIX SHIELD
 				cds[4] = 18.0
 				f["shield_timer"] = 6.0
 				f["shield"] = f["max_shield"]
 				if f["is_player"]: _sfx.shield()
+	elif f["id"] == "iron_man":
+		match idx:
+			0: # ARC UNIBEAM (high-velocity cyan-white mega blast!)
+				cds[0] = 9.0
+				var base := -_cam.global_transform.basis.z.normalized() if f["is_player"] else Vector3(-sin(f["yaw"]), 0, -cos(f["yaw"]))
+				var safe_c: Vector3 = f["pos"] + Vector3(0, 1.55, 0)
+				_spawn_projectile(safe_c + base * 1.25, base * 76.0, 56.0, 0.80, 7.5, Color(0.22, 0.91, 1.0), f, safe_c, f["root"])
+				_vfx.shockwave(safe_c, Color(0.22, 0.91, 1.0), 7.5, 0.42)
+				if f["is_player"]:
+					_sfx.heavy(true)
+					_shake = maxf(_shake, 0.34)
+				_ui.set_banner("%s: ARC UNIBEAM!" % f["name"], 1.35)
+			1: # REPULSOR FLIGHT
+				cds[1] = 8.0
+				f["fly_timer"] = 0.0 if float(f["fly_timer"]) > 0.0 else 7.5
+				_vfx.shockwave(f["pos"] + Vector3(0, 0.35, 0), Color(0.22, 0.91, 1.0), 5.8, 0.38)
+				if f["is_player"]: _sfx.dash()
+				if float(f["fly_timer"]) > 0.0:
+					_ui.set_banner("REPULSOR FLIGHT ACTIVE!", 1.25)
+			2: # MICRO-MISSILES x5
+				cds[2] = 6.0
+				var base := -_cam.global_transform.basis.z.normalized() if f["is_player"] else Vector3(-sin(f["yaw"]), 0, -cos(f["yaw"]))
+				var safe_c: Vector3 = f["pos"] + Vector3(0, 1.6, 0)
+				for k in [-2, -1, 0, 1, 2]:
+					var d := base.rotated(Vector3.UP, k * 0.14)
+					_spawn_projectile(safe_c + d * 1.15, d * 62.0, 26.0, 0.48, 4.8, Color(1.0, 0.78, 0.24), f, safe_c, f["root"])
+				if f["is_player"]:
+					_sfx.heavy(true)
+					_shake = maxf(_shake, 0.28)
+				_ui.set_banner("MICRO-MISSILE BARRAGE ×5!", 1.25)
+			3: # ARC OVERDRIVE (boost + shield recharge)
+				cds[3] = 14.0
+				f["damage_boost"] = 1.45
+				f["shield"] = minf(float(f["max_shield"]), float(f["shield"]) + 45.0)
+				_vfx.burst(f["pos"] + Vector3(0, 1.35, 0), Color(0.22, 0.91, 1.0), true)
+				_vfx.shockwave(f["pos"] + Vector3(0, 0.45, 0), Color(1.0, 0.78, 0.24), 6.5, 0.45)
+				if f["is_player"]: _sfx.shield()
+				_ui.set_banner("ARC REACTOR OVERDRIVE!", 1.4)
+			4: # NANOTECH INFINITE SHIELD
+				cds[4] = 16.0
+				f["inf_shield_timer"] = 6.0
+				f["shield"] = f["max_shield"]
+				_vfx.shockwave(f["pos"] + Vector3(0, 0.45, 0), Color(0.22, 0.91, 1.0), 7.8, 0.48)
+				if f["is_player"]: _sfx.shield()
+				_ui.set_banner("NANOTECH INFINITE SHIELD!", 1.4)
 	else:
 		# Hybrid Creature Signature Powers (burst, lunge, nova, shield!)
 		cds[idx] = float(f["sig_max_cds"][idx])
 		match idx:
 			0, 2, 3:
 				var base := -_cam.global_transform.basis.z.normalized() if f["is_player"] else Vector3(-sin(f["yaw"]), 0, -cos(f["yaw"]))
+				var safe_c: Vector3 = f["pos"] + Vector3(0, 1.5, 0)
 				for k in [-1, 0, 1]:
-					_spawn_projectile(f["pos"] + Vector3(0, 1.5, 0), base.rotated(Vector3.UP, k * 0.18) * 54.0, 28.0, 0.58, 5.0, f["accent"], f)
+					var d := base.rotated(Vector3.UP, k * 0.18)
+					_spawn_projectile(safe_c + d * 1.15, d * 54.0, 28.0, 0.58, 5.0, f["accent"], f, safe_c, f["root"])
 				if f["is_player"]: _sfx.heavy(false)
 			1:
 				_try_dash(f)
@@ -1157,16 +1257,16 @@ func _update_clones_and_golems(dt: float) -> void:
 					look_pos = target["pos"] + Vector3(0.0, 1.9, 0.0)
 					has_t = true
 
-				# Active shooting with real Attack_Primary animation!
+				# Active shooting with layered upper-body / procedural lunge attack animation!
 				if float(u["cd"]) <= 0.0 and dist < 48.0 and _drop_timer <= 0.0:
 					u["cd"] = 0.68 if is_clone else 1.15
-					var aim: Vector3 = ((target["pos"] as Vector3) + Vector3(0, 1.45, 0) - ((u["pos"] as Vector3) + Vector3(0, 1.5, 0))).normalized()
-					_spawn_projectile((u["pos"] as Vector3) + Vector3(0, 1.5, 0) + aim * 1.25, aim * (58.0 if is_clone else 50.0), 15.0 if is_clone else 14.0, 0.40, 0.0, u["accent"], u["owner"])
-					if u["anim"] != null and (u["anim"] as AnimationPlayer).has_animation("Attack_Primary"):
-						var ua: AnimationPlayer = u["anim"]
-						ua.speed_scale = 1.2
-						ua.play("Attack_Primary", 0.08)
-						u["anim_lock"] = 0.34
+					_trigger_attack_anim(u, "primary")
+					var safe_u: Vector3 = (u["pos"] as Vector3) + Vector3(0, 1.45, 0)
+					var aim: Vector3 = ((target["pos"] as Vector3) + Vector3(0, 1.45, 0) - safe_u).normalized()
+					var muz := safe_u + aim * 1.18
+					if u["rig"] != null:
+						muz = (u["rig"] as CharacterRigController).get_cast_hand_world(safe_u) + aim * 0.48
+					_spawn_projectile(muz, aim * (58.0 if is_clone else 50.0), 15.0 if is_clone else 14.0, 0.40, 0.0, u["accent"], u["owner"], safe_u, ub)
 			else:
 				# Orbit/escort owner when no enemy is visible!
 				var to_o: Vector3 = u["owner"]["pos"] - u["pos"]
@@ -1179,40 +1279,153 @@ func _update_clones_and_golems(dt: float) -> void:
 			uv.x = lerpf(uv.x, desired.x * move_spd, minf(1.0, dt * 8.5))
 			uv.z = lerpf(uv.z, desired.z * move_spd, minf(1.0, dt * 8.5))
 			uv.y = uv.y - grav * dt if not ub.is_on_floor() else -0.25
-			ub.velocity = uv
-			ub.move_and_slide()
+			u["vel"] = _move_character_ccd(ub, uv, dt)
 			u["pos"] = ub.global_position
-			u["vel"] = ub.velocity
 			ub.rotation.y = float(u["yaw"])
 
-			var hspd := Vector2(uv.x, uv.z).length()
+			var hspd := Vector2(u["vel"].x, u["vel"].z).length()
 			if u["anim"] != null:
 				var ua: AnimationPlayer = u["anim"]
-				if float(u["anim_lock"]) > 0.0:
-					u["anim_lock"] = float(u["anim_lock"]) - dt
-				else:
-					var clip := "Idle"
-					var spd_sc := 1.0
-					if not ub.is_on_floor() and ua.has_animation("Jump"): clip = "Jump"
-					elif hspd >= 7.0 and ua.has_animation("Run"): clip = "Run"; spd_sc = clampf(hspd / 10.5, 0.85, 1.35)
-					elif hspd >= 0.8 and ua.has_animation("Walk"): clip = "Walk"; spd_sc = clampf(hspd / 5.0, 0.78, 1.3)
-					ua.speed_scale = spd_sc
-					if ua.current_animation != clip and ua.has_animation(clip):
-						ua.play(clip, 0.16)
+				var clip := "Idle"
+				var spd_sc := 1.0
+				if not ub.is_on_floor() and ua.has_animation("Jump"): clip = "Jump"
+				elif hspd >= 7.0 and ua.has_animation("Run"): clip = "Run"; spd_sc = clampf(hspd / 10.5, 0.85, 1.35)
+				elif hspd >= 0.8 and ua.has_animation("Walk"): clip = "Walk"; spd_sc = clampf(hspd / 5.0, 0.78, 1.3)
+				ua.speed_scale = spd_sc
+				if ua.current_animation != clip and ua.has_animation(clip):
+					ua.play(clip, 0.16)
 			elif u.has("base_y"):
 				var gm: Node3D = u["model"]
-				gm.position.y = float(u["base_y"]) + sin(_elapsed * 8.0) * minf(0.12, hspd * 0.015)
+				var g_lunge := 0.0
+				if u.has("atk_kind") and u["atk_kind"] != "":
+					u["atk_t"] = float(u["atk_t"]) + dt
+					var gp := clampf(float(u["atk_t"]) / maxf(0.05, float(u["atk_dur"])), 0.0, 1.0)
+					if float(u["atk_t"]) >= float(u["atk_dur"]): u["atk_kind"] = ""
+					else: g_lunge = sin(gp * PI)
+				gm.position = Vector3(0.0, float(u["base_y"]) + sin(_elapsed * 8.0) * minf(0.12, hspd * 0.015), -0.28 * g_lunge)
+				gm.rotation.x = -0.24 * g_lunge
 
 			if u["rig"] != null:
 				(u["rig"] as CharacterRigController).update_physics(dt, look_pos, has_t, ub.is_on_floor(), false, hspd)
 
-func _spawn_projectile(pos: Vector3, vel: Vector3, dmg: float, radius: float, splash: float, col: Color, owner: Dictionary) -> void:
+func _spawn_projectile(pos: Vector3, vel: Vector3, dmg: float, radius: float, splash: float, col: Color, owner: Dictionary, safe_origin := Vector3.INF, shooter_body: CollisionObject3D = null) -> void:
 	var idx := _proj_cursor
 	_proj_cursor = (_proj_cursor + 1) % MAX_PROJECTILES
 	var p: Dictionary = _proj_data[idx]
-	p["active"] = true; p["pos"] = pos; p["vel"] = vel; p["dmg"] = dmg; p["radius"] = radius; p["splash"] = splash
-	p["life"] = 2.4; p["owner"] = owner; p["color"] = col
+	p["active"] = true
+	p["pos"] = pos
+	p["safe_origin"] = pos if safe_origin == Vector3.INF else safe_origin
+	p["first_tick"] = safe_origin != Vector3.INF
+	p["vel"] = vel
+	p["dmg"] = dmg
+	p["radius"] = radius
+	p["splash"] = splash
+	p["life"] = 2.4
+	p["owner"] = owner
+	p["shooter_body"] = shooter_body
+	p["color"] = col
 	_proj_mm.set_instance_color(idx, Color(col.r * 1.6, col.g * 1.6, col.b * 1.6))
+
+# Continuous Collision Detection (CCD) Character Substepper:
+# Splits high-velocity movement (Dashes, Void Knockbacks, Sky-Drops, FPS spikes) into <= 0.34m
+# continuous capsule sweeps so characters can NEVER tunnel through walls, pillars, or floors!
+func _move_character_ccd(body: CharacterBody3D, vel: Vector3, dt: float) -> Vector3:
+	var step_dist := (vel * dt).length()
+	var substeps := clampi(int(ceil(step_dist / 0.34)), 1, 6)
+	if substeps <= 1:
+		body.velocity = vel
+		body.move_and_slide()
+		return body.velocity
+	var cur_v := vel
+	var inv_sub := 1.0 / float(substeps)
+	for _s in range(substeps):
+		body.velocity = cur_v * inv_sub
+		body.move_and_slide()
+		cur_v = body.velocity * float(substeps)
+	return cur_v
+
+# Continuous Collision Detection (CCD) Volumetric Swept-Sphere + Centerline Raycast:
+# Sweeps a real 3D SphereShape3D along [from_pos -> to_pos] with automatic sub-segmentation,
+# preventing any 60 m/s projectile from tunneling through thin walls, pillars, or point-blank enemies!
+func _sweep_projectile_ccd(space: PhysicsDirectSpaceState3D, from_pos: Vector3, to_pos: Vector3, p_radius: float, exclude_rids: Array[RID]) -> Dictionary:
+	var delta_vec := to_pos - from_pos
+	var total_len := delta_vec.length()
+	if total_len < 0.0005:
+		return {}
+
+	_ccd_sphere.radius = clampf(p_radius * 0.76, 0.14, 0.72)
+	_ccd_shape_q.exclude = exclude_rids
+	_ccd_ray_q.exclude = exclude_rids
+
+	var substeps := clampi(int(ceil(total_len / 1.5)), 1, 6)
+	for s in range(substeps):
+		var t0 := float(s) / float(substeps)
+		var t1 := float(s + 1) / float(substeps)
+		var seg_from := from_pos + delta_vec * t0
+		var seg_to := from_pos + delta_vec * t1
+		var seg_motion := seg_to - seg_from
+
+		var best_dist_sq := INF
+		var best_pos := Vector3.ZERO
+		var best_col: Object = null
+
+		# 1. Centerline Raycast (handles point-blank initial overlap at t=0 with exact surface point)
+		_ccd_ray_q.from = seg_from
+		_ccd_ray_q.to = seg_to
+		var ray_hit: Dictionary = space.intersect_ray(_ccd_ray_q)
+		if not ray_hit.is_empty():
+			var rp: Vector3 = ray_hit["position"]
+			best_dist_sq = seg_from.distance_squared_to(rp)
+			best_pos = rp
+			best_col = ray_hit["collider"]
+
+		# 2. Volumetric Swept-Sphere Motion Cast (catches grazing hits & thin geometry edges!)
+		_ccd_shape_q.transform = Transform3D(Basis.IDENTITY, seg_from)
+		_ccd_shape_q.motion = seg_motion
+		var cast_fractions: PackedFloat32Array = space.cast_motion(_ccd_shape_q)
+		if cast_fractions.size() >= 2 and cast_fractions[1] < 1.0:
+			var unsafe_t := clampf(cast_fractions[1], 0.0, 1.0)
+			_ccd_shape_q.transform = Transform3D(Basis.IDENTITY, seg_from + seg_motion * unsafe_t)
+			_ccd_shape_q.motion = Vector3.ZERO
+			var rest: Dictionary = space.get_rest_info(_ccd_shape_q)
+			if not rest.is_empty():
+				var sp_pos: Vector3 = rest["point"]
+				var d2 := seg_from.distance_squared_to(sp_pos)
+				if d2 < best_dist_sq:
+					var cid := int(rest["collider_id"])
+					var c_obj := instance_from_id(cid)
+					if c_obj != null:
+						best_dist_sq = d2
+						best_pos = sp_pos
+						best_col = c_obj
+
+		if best_col != null:
+			return {"position": best_pos, "collider": best_col}
+	return {}
+
+func _build_projectile_excludes(p: Dictionary) -> Array[RID]:
+	var ex: Array[RID] = []
+	var owner_d = p["owner"]
+	if owner_d != null and owner_d is Dictionary and owner_d.has("root") and is_instance_valid(owner_d["root"]):
+		ex.append((owner_d["root"] as CollisionObject3D).get_rid())
+	var sb = p["shooter_body"]
+	if sb != null and is_instance_valid(sb):
+		var srid := (sb as CollisionObject3D).get_rid()
+		if not ex.has(srid):
+			ex.append(srid)
+	# Exclude allied minions & Mirror Dimension phased fighters so bolts pass cleanly through ghosts!
+	for f in _fighters:
+		if f["alive"] and float(f["dim_timer"]) > 0.0 and is_instance_valid(f["root"]):
+			var drid := (f["root"] as CollisionObject3D).get_rid()
+			if not ex.has(drid):
+				ex.append(drid)
+	for pool in [_clones, _golems]:
+		for u in pool:
+			if u["owner"] == owner_d and is_instance_valid(u["root"]):
+				var urid := (u["root"] as CollisionObject3D).get_rid()
+				if not ex.has(urid):
+					ex.append(urid)
+	return ex
 
 func _update_projectiles(dt: float) -> void:
 	var hidden := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -200, 0))
@@ -1222,17 +1435,17 @@ func _update_projectiles(dt: float) -> void:
 		if not p["active"]: continue
 		p["life"] = float(p["life"]) - dt
 		var prev_pos: Vector3 = p["pos"]
+		var sweep_start: Vector3 = p["safe_origin"] if bool(p["first_tick"]) else prev_pos
+		p["first_tick"] = false
 		var next_pos: Vector3 = prev_pos + (p["vel"] as Vector3) * dt
 		var hit := float(p["life"]) <= 0.0
 		var hit_pos := next_pos
 		if not hit and space != null:
-			var q := PhysicsRayQueryParameters3D.create(prev_pos, next_pos)
-			q.collision_mask = 3
-			if p["owner"] != null and is_instance_valid(p["owner"]["root"]):
-				q.exclude = [(p["owner"]["root"] as CollisionObject3D).get_rid()]
-			var res: Dictionary = space.intersect_ray(q)
+			var excludes := _build_projectile_excludes(p)
+			var res := _sweep_projectile_ccd(space, sweep_start, next_pos, float(p["radius"]), excludes)
 			if not res.is_empty():
-				hit = true; hit_pos = res["position"]
+				hit = true
+				hit_pos = res["position"]
 				var col_obj = res["collider"]
 				var hit_fighter := false
 				for f in _fighters:
@@ -1318,12 +1531,19 @@ func _end_match(title_txt: String, win: bool) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_mouse_captured = false
 
-func _play_one_shot(f: Dictionary, clip: String, dur: float) -> void:
-	if f["anim"] != null and (f["anim"] as AnimationPlayer).has_animation(clip):
-		var a: AnimationPlayer = f["anim"]
-		a.speed_scale = 1.0
-		a.play(clip, 0.08)
-		f["anim_lock"] = dur
+func _trigger_attack_anim(entity: Dictionary, kind: String) -> void:
+	if entity.has("rig") and entity["rig"] != null:
+		(entity["rig"] as CharacterRigController).trigger_attack(kind)
+	else:
+		entity["atk_kind"] = kind
+		entity["atk_t"] = 0.0
+		var prev_side: float = float(entity.get("atk_side", 1.0))
+		entity["atk_side"] = -prev_side
+		match kind:
+			"primary": entity["atk_dur"] = 0.28
+			"heavy": entity["atk_dur"] = 0.52
+			"ult": entity["atk_dur"] = 0.80
+			_: entity["atk_dur"] = 0.42
 
 func _update_camera(dt: float) -> void:
 	if _player.is_empty(): return
