@@ -29,6 +29,8 @@ const SFX_PRIORITY := {
 	"shoot_empress": 52,
 	"dash": 50,
 	"hit": 48,
+	"charge_max": 70,
+	"charge_pulse": 42,
 	"land": 35,
 	"step_heavy": 20,
 	"step_light": 18,
@@ -40,6 +42,7 @@ const SFX_COOLDOWN_MS := {
 	"step_light": 50,
 	"hit": 35,
 	"crit": 35,
+	"charge_pulse": 110,
 }
 
 var enabled := true
@@ -171,6 +174,14 @@ func _bake_all() -> void:
 		_tone("sin", 980.0, 1560.0, 0.22, 0.22),
 		_tone("tri", 420.0, 840.0, 0.28, 0.18, 0.05)
 	])
+	_sounds["charge_pulse"] = _mix([
+		_tone("sin", 260.0, 540.0, 0.12, 0.17),
+		_tone("tri", 520.0, 920.0, 0.10, 0.11)
+	])
+	_sounds["charge_max"] = _mix([
+		_tone("tri", 784.0, 1568.0, 0.16, 0.24),
+		_tone("sin", 1174.0, 2093.0, 0.20, 0.20, 0.04)
+	])
 	_sounds["ui_click"] = _mix([_tone("sin", 680.0, 960.0, 0.05, 0.16)])
 
 # Allocates one of the 10 hardware/mixer voices, stealing the lowest-priority (and oldest)
@@ -272,6 +283,29 @@ func land() -> void: play_sfx("land", 0.08, -1.0)
 func void_pulse() -> void: play_sfx("void_pulse", 0.03, 2.0)
 func dim_swap() -> void: play_sfx("dim_swap", 0.04, 0.5)
 func ui_click() -> void: play_sfx("ui_click", 0.04, -4.0)
+
+func charge_pulse(level: float) -> void:
+	if not enabled or not _sounds.has("charge_pulse") or _players.is_empty():
+		return
+	var now_ms := Time.get_ticks_msec()
+	if _last_play_ms.has("charge_pulse") and (now_ms - int(_last_play_ms["charge_pulse"])) < 110:
+		return
+	var slot := _acquire_voice("charge_pulse", 42, now_ms)
+	if slot < 0:
+		return
+	_last_play_ms["charge_pulse"] = now_ms
+	var p := _players[slot]
+	if p.playing: p.stop()
+	_voice_sfx[slot] = "charge_pulse"
+	_voice_prio[slot] = 42
+	_voice_start_ms[slot] = now_ms
+	p.stream = _sounds["charge_pulse"]
+	p.pitch_scale = 0.85 + clampf(level, 0.0, 1.0) * 0.85
+	p.volume_db = -7.0 + clampf(level, 0.0, 1.0) * 3.0
+	p.play()
+
+func charge_max() -> void:
+	play_sfx("charge_max", 0.02, 0.5)
 
 # ---------- PCM Waveform Synthesis Helpers ----------
 

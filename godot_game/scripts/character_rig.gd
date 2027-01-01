@@ -52,6 +52,10 @@ var _atk_kind := ""          # "" | "primary" | "heavy" | "unibeam" | "slam" | "
 var _atk_t := 0.0
 var _atk_dur := 0.30
 var _atk_side := 1.0         # +1.0 = Left hand (+X), -1.0 = Right hand (-X)
+var _charge_level := 0.0     # 0..1 Stage-1 Plasma Charge coil pose
+var _charge_heavy := false
+var _has_aim_override := false
+var _aim_override_y := 0.0
 
 # Layered directional hit-reaction state (flinch / heavy stagger / shield cross-guard block)
 var _react_kind := ""        # "" | "hit_light" | "hit_heavy" | "hit_block"
@@ -192,7 +196,7 @@ func set_frustum_culled(culled: bool) -> void:
 		var look_on := (_lod_level <= 1)
 		if _look_neck != null: _look_neck.active = look_on
 		if _look_head != null: _look_head.active = look_on
-		if _rig_mod != null: _rig_mod.active = (_lod_level <= 2) or (_atk_kind != "") or (_react_kind != "")
+		if _rig_mod != null: _rig_mod.active = (_lod_level <= 2) or (_atk_kind != "") or (_react_kind != "") or (_charge_level > 0.01)
 
 func set_lod_level(level: int) -> void:
 	var cl := clampi(level, 0, 3)
@@ -207,7 +211,23 @@ func set_lod_level(level: int) -> void:
 	if _look_head != null:
 		_look_head.active = look_on
 	if _rig_mod != null:
-		_rig_mod.active = (_lod_level <= 2) or (_atk_kind != "") or (_react_kind != "")
+		_rig_mod.active = (_lod_level <= 2) or (_atk_kind != "") or (_react_kind != "") or (_charge_level > 0.01)
+
+func is_combat_busy() -> bool:
+	return _atk_kind != "" or _react_kind != "" or _charge_level > 0.01
+
+func set_charge_state(level: float, is_heavy: bool, aim_dir_y := 0.0) -> void:
+	_charge_level = clampf(level, 0.0, 1.0)
+	_charge_heavy = is_heavy
+	if _charge_level > 0.01:
+		_has_aim_override = true
+		_aim_override_y = clampf(aim_dir_y, -0.35, 0.55)
+		if not _frustum_culled and _rig_mod != null and not _rig_mod.active:
+			_rig_mod.active = true
+
+func set_aim_direction_y(aim_dir_y: float) -> void:
+	_has_aim_override = true
+	_aim_override_y = clampf(aim_dir_y, -0.35, 0.55)
 
 # Triggers a snappy, re-triggerable upper-body combat animation layered cleanly over Walk/Run/Jump!
 func trigger_attack(kind: String) -> void:
@@ -430,8 +450,10 @@ func _apply_rig_modification() -> void:
 		if _idx_thigh_r >= 0 and _idx_shin_r >= 0 and _idx_foot_r >= 0 and _hit_r:
 			_solve_leg_vertical_ik(_idx_thigh_r, _idx_shin_r, _idx_foot_r, _hit_pos_r, _hit_norm_r, _rest_foot_r_y)
 
-	# 3. Layered Upper-Body Combat Animation (arms & torso punch/cast while legs keep running!)
-	if _atk_kind != "":
+	# 3. Stage-1 Plasma Charge Coil Pose + Layered Upper-Body Combat Animation
+	if _charge_level > 0.01 and _atk_kind == "":
+		_apply_charge_pose()
+	elif _atk_kind != "":
 		_apply_upper_body_attack()
 
 	# 3b. Layered Directional Hit Reaction (flinch / heavy stagger / shield cross-guard block)
@@ -484,12 +506,36 @@ func _aim_arm_chain(ua_idx: int, fa_idx: int, ua_dir: Vector3, fa_dir: Vector3, 
 		_skel.set_bone_pose_rotation(fa_idx, (new_ua_gb.inverse() * new_fa_gb).get_rotation_quaternion().normalized())
 
 func _get_aim_pitch_y() -> float:
+	if _has_aim_override:
+		return clampf(_aim_override_y, -0.35, 0.55)
 	if not _has_look_target or _skel == null:
 		return 0.0
 	var local_t := _skel.to_local(_desired_look_world) - Vector3(0.0, 1.36, 0.0)
 	if local_t.length_squared() < 0.25:
 		return 0.0
-	return clampf(local_t.normalized().y, -0.42, 0.48)
+	return clampf(local_t.normalized().y, -0.18, 0.48)
+
+func _apply_charge_pose() -> void:
+	var g := clampf(0.35 + _charge_level * 0.65, 0.0, 1.0)
+	var vib := sin(Time.get_ticks_msec() * 0.042) * 0.03 * _charge_level
+	var aim_y := _get_aim_pitch_y()
+	if _charge_heavy:
+		# Twin-palm plasma convergence draw in front of chest reactor
+		_rotate_bone_skel_space(_idx_spine, Basis(Vector3.RIGHT, -0.07 * g + vib))
+		_rotate_bone_skel_space(_idx_chest, Basis(Vector3.RIGHT, -0.11 * g - vib))
+		_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, Vector3(0.46, -0.28 + aim_y * 0.5, 0.78).normalized(), Vector3(-0.22, 0.14 + aim_y, 0.94).normalized(), g * 0.92)
+		_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, Vector3(-0.46, -0.28 + aim_y * 0.5, 0.78).normalized(), Vector3(0.22, 0.14 + aim_y, 0.94).normalized(), g * 0.92)
+	else:
+		# Single-hand coiled plasma draw ready to whip forward on trigger release
+		var s := _atk_side
+		_rotate_bone_skel_space(_idx_spine, Basis(Vector3.UP, s * 0.20 * g) * Basis(Vector3.RIGHT, -0.05 * g))
+		_rotate_bone_skel_space(_idx_chest, Basis(Vector3.UP, s * 0.28 * g) * Basis(Vector3.RIGHT, -0.07 * g + vib))
+		var draw_ua := Vector3(s * 0.42, -0.22 + aim_y * 0.5, 0.65).normalized()
+		var draw_fa := Vector3(-s * 0.10, 0.12 + aim_y, 0.96).normalized()
+		if s > 0.0:
+			_aim_arm_chain(_idx_upper_arm_l, _idx_forearm_l, draw_ua, draw_fa, g * 0.90)
+		else:
+			_aim_arm_chain(_idx_upper_arm_r, _idx_forearm_r, draw_ua, draw_fa, g * 0.90)
 
 func _apply_upper_body_attack() -> void:
 	var p := clampf(_atk_t / maxf(0.05, _atk_dur), 0.0, 1.0)

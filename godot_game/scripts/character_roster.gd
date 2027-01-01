@@ -1,8 +1,8 @@
 class_name CharacterRoster
 extends RefCounted
 
-# Unified 8-character roster matching src/roster.js + src/characters.js + src/creatures.js:
-#  - 2 rigged Blender GLB Champions (Doctor Doom, Empress Reign)
+# Unified 9-character roster matching src/roster.js + src/characters.js + src/creatures.js:
+#  - 3 Champion GLBs (Doctor Doom, Empress Reign, Iron Man)
 #  - 6 Sculta 3D GLB Hybrid Creatures (Void Serpent, Iron Gorgon, Astral Stalker,
 #    Magma Titan, Frost Mantis, Rune Chimera)
 
@@ -54,6 +54,30 @@ const ROSTER: Array[Dictionary] = [
 		"desc": "Mirror Dimension • Royal Flight • Stone Golems • Hitting Fireballs • Revive Once",
 		"tags": ["DIMENSION", "FLY", "GOLEMS", "REVIVE"],
 		"sig_names": ["1 DIM", "2 FLY", "3 GOLEM", "4 FIRE", "5 REVIVE"]
+	},
+	{
+		"id": "iron_man",
+		"name": "IRON MAN",
+		"short_name": "IRON MAN",
+		"badge": "STARK MARK LXXXV",
+		"emblem": "IM",
+		"category": "champion",
+		"model_path": "res://assets/models/iron_man.glb",
+		"accent": Color(1.0, 0.231, 0.188),
+		"accent_hex": "#ff3b30",
+		"max_hp": 155.0,
+		"max_shield": 120.0,
+		"move_speed": 14.2,
+		"dash_speed": 42.0,
+		"primary_cd": 0.21,
+		"heavy_cd": 3.6,
+		"ult_cd": 17.0,
+		"is_heavy": false,
+		"hover": false,
+		"model_rot_y": PI,
+		"desc": "Chest Unibeam • Repulsor Flight • Micro-Missiles • Arc Overdrive • Nano-Shield",
+		"tags": ["UNIBEAM", "FLIGHT", "MISSILES", "NANO SHLD"],
+		"sig_names": ["1 UNIBEAM", "2 FLIGHT", "3 MISSILE", "4 OVERDRV", "5 NANO"]
 	},
 	{
 		"id": "void_serpent",

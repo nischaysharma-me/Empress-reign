@@ -59,6 +59,33 @@ export const CHARACTER_CONFIG = {
     multiCd: 5.0,
     shieldCd: 8.5,
     ultCd: 17.5
+  },
+  iron_man: {
+    id: 'iron_man',
+    name: 'IRON MAN',
+    shortName: 'IRON MAN',
+    modelUrl: '/models/iron_man.glb',
+    fallbackUrl: '/models/iron_man.glb',
+    accent: 0xff3b30,
+    accentHex: '#ff3b30',
+    secondary: 0xffc83d,
+    emblem: 'IM',
+    maxHp: 155,
+    maxShield: 120,
+    moveSpeed: 14.2,
+    dashSpeed: 42,
+    dashCooldown: 3.8,
+    primaryName: 'REPULSOR',
+    heavyName: 'UNIBEAM',
+    multiName: 'MISSILES',
+    shieldName: 'NANO-SHLD',
+    dashName: 'THRUST',
+    ultName: 'HOUSE PARTY',
+    primaryCd: 0.21,
+    heavyCd: 3.6,
+    multiCd: 4.8,
+    shieldCd: 8.5,
+    ultCd: 17.0
   }
 };
 
@@ -232,7 +259,7 @@ export class CharacterLibrary {
   _createFallback(cfg) {
     const g = new THREE.Group();
     const mat = new THREE.MeshStandardMaterial({
-      color: cfg.id === 'doom' ? 0x195c38 : 0x672d9c,
+      color: cfg.id === 'doom' ? 0x195c38 : (cfg.id === 'iron_man' ? 0x991b1b : 0x672d9c),
       emissive: cfg.accent,
       emissiveIntensity: 0.16,
       roughness: 0.35,
@@ -319,15 +346,93 @@ export class CharacterLibrary {
     root.add(ring);
 
     const shieldMat = createForcefieldMaterial(
-      cfg.id === 'doom' ? 0x27f584 : 0xc77dff,
-      cfg.id === 'doom' ? 0xffd166 : 0xffe066,
+      cfg.id === 'doom' ? 0x27f584 : (cfg.id === 'iron_man' ? 0x38e8ff : 0xc77dff),
+      cfg.id === 'doom' ? 0xffd166 : (cfg.id === 'iron_man' ? 0xffc83d : 0xffe066),
       0.86
     );
+    const extraMats = [ringMat, shieldMat];
     const shieldDome = new THREE.Mesh(this._shieldDomeGeo, shieldMat);
     shieldDome.position.y = 1.25;
     shieldDome.visible = false;
     shieldDome.renderOrder = 4;
     root.add(shieldDome);
+
+    // Iron Man repulsor thruster jet cones (attached directly to Foot_L, Foot_R & Chest bones when rigged!)
+    let thrusters = null;
+    let thrusterNodes = null;
+    if (cfg.id === 'iron_man') {
+      const jetMat = new THREE.MeshBasicMaterial({
+        color: 0x38e8ff,
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+      const bootGeo = new THREE.ConeGeometry(0.11, 0.95, 10, 1, true);
+      bootGeo.translate(0, 0.475, 0); // base at y=0, tip at y=+0.95
+      const backGeo = new THREE.ConeGeometry(0.08, 0.65, 8, 1, true);
+      backGeo.translate(0, 0.325, 0); // base at y=0, tip at y=+0.65
+
+      const footL = modelClone.getObjectByName('Foot_L');
+      const footR = modelClone.getObjectByName('Foot_R');
+      const chest = modelClone.getObjectByName('Chest');
+
+      if (footL && footR && chest) {
+        thrusterNodes = [];
+        for (const foot of [footL, footR]) {
+          // Foot local +Z points downward out the boot sole; local +Y points toward toes.
+          const g = new THREE.Group();
+          g.position.set(0, -0.02, 0.14);
+          g.rotation.x = Math.PI * 0.5; // local +Y plume shoots straight along Foot +Z (downward)
+          const bOuter = new THREE.Mesh(bootGeo, jetMat);
+          const bCore = new THREE.Mesh(bootGeo, coreMat);
+          bCore.scale.set(0.55, 0.72, 0.55);
+          g.add(bOuter, bCore);
+          g.visible = false;
+          foot.add(g);
+          thrusterNodes.push(g);
+        }
+        for (const sx of [-1, 1]) {
+          // Chest rest pose at [0, 1.56, 0], basis I (+Z forward, -Z back).
+          const g = new THREE.Group();
+          g.position.set(sx * 0.21, 0.16, -0.24);
+          g.rotation.x = -Math.PI * 0.62; // local +Y plume shoots backward-down (-Z, -Y)
+          const bk = new THREE.Mesh(backGeo, jetMat);
+          g.add(bk);
+          g.visible = false;
+          chest.add(g);
+          thrusterNodes.push(g);
+        }
+      } else {
+        thrusters = new THREE.Group();
+        const fBootGeo = new THREE.ConeGeometry(0.11, 0.95, 10, 1, true);
+        fBootGeo.rotateX(Math.PI);
+        const fBackGeo = new THREE.ConeGeometry(0.08, 0.65, 8, 1, true);
+        fBackGeo.rotateX(Math.PI * 0.62);
+        for (const sx of [-1, 1]) {
+          const bOuter = new THREE.Mesh(fBootGeo, jetMat);
+          bOuter.position.set(sx * 0.21, -0.45, 0.04);
+          const bCore = new THREE.Mesh(fBootGeo, coreMat);
+          bCore.scale.set(0.55, 0.72, 0.55);
+          bCore.position.set(sx * 0.21, -0.32, 0.04);
+          const bk = new THREE.Mesh(fBackGeo, jetMat);
+          bk.position.set(sx * 0.21, 1.72, -0.48);
+          thrusters.add(bOuter, bCore, bk);
+        }
+        thrusters.visible = false;
+        root.add(thrusters);
+      }
+      extraMats.push(jetMat, coreMat);
+    }
 
     let mixer = null;
     let action = null;
@@ -353,9 +458,11 @@ export class CharacterLibrary {
       model: modelClone,
       baseY,
       materials,
-      extraMaterials: [ringMat, shieldMat],
+      extraMaterials: extraMats,
       ring,
       shieldDome,
+      thrusters,
+      thrusterNodes,
       mixer,
       action,
       actions,

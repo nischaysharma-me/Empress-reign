@@ -737,6 +737,12 @@ html, body {
   transform: translateY(-2px);
 }
 
+.char-card[data-char="iron_man"].selected {
+  border-color: #ff3b30;
+  box-shadow: 0 0 26px rgba(255, 59, 48, 0.34), inset 0 0 20px rgba(255, 200, 61, 0.10);
+  transform: translateY(-2px);
+}
+
 .char-badge {
   display: inline-block;
   font-size: 10px;
@@ -749,6 +755,7 @@ html, body {
 
 .doom-badge { background: rgba(39, 245, 132, 0.16); color: var(--doom); border: 1px solid rgba(39, 245, 132, 0.4); }
 .empress-badge { background: rgba(199, 125, 255, 0.16); color: var(--empress); border: 1px solid rgba(199, 125, 255, 0.4); }
+.iron-badge { background: rgba(255, 59, 48, 0.18); color: #ffc83d; border: 1px solid rgba(255, 59, 48, 0.55); }
 
 .char-name {
   font-family: 'Cinzel', serif;
@@ -1336,6 +1343,12 @@ html, body {
   color: var(--empress);
 }
 
+.hud-emblem.iron_man {
+  background: rgba(255, 59, 48, 0.22);
+  border: 1.5px solid #ff3b30;
+  color: #ffc83d;
+}
+
 .hud-char-name {
   font-family: 'Cinzel', serif;
   font-size: 15px;
@@ -1432,6 +1445,7 @@ html, body {
 
 .sig-slot.doom { border-color: rgba(39, 245, 132, 0.48); }
 .sig-slot.empress { border-color: rgba(199, 125, 255, 0.52); }
+.sig-slot.iron_man { border-color: rgba(255, 59, 48, 0.58); }
 .sig-slot.active-buff {
   border-color: #ffd166 !important;
   box-shadow: 0 0 16px rgba(255, 209, 102, 0.45);

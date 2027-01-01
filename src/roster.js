@@ -2,8 +2,8 @@ import { CHARACTER_CONFIG } from './characters.js';
 import { HYBRID_CREATURES } from './creatures.js';
 
 /**
- * Unified Character Library containing ALL 8 characters currently in the game:
- *  - 2 FBX Champions (Doctor Doom, Empress Reign)
+ * Unified Character Library containing ALL 9 characters currently in the game:
+ *  - 3 Champions (Doctor Doom, Empress Reign, Iron Man)
  *  - 6 Procedural Hybrid Creatures
  */
 export const CHARACTER_LIBRARY = [
@@ -36,6 +36,21 @@ export const CHARACTER_LIBRARY = [
     desc: 'Mirror Dimension • Royal Flight • Stone Golems • Hitting Fireballs • Revive Once',
     tags: ['DIMENSION', 'FLY', 'GOLEMS', 'REVIVE'],
     source: CHARACTER_CONFIG.empress
+  },
+  {
+    id: 'iron_man',
+    name: CHARACTER_CONFIG.iron_man.name,
+    shortName: CHARACTER_CONFIG.iron_man.shortName,
+    emblem: 'IM',
+    category: 'champion',
+    badge: 'STARK MARK LXXXV',
+    accentHex: '#ff3b30',
+    maxHp: CHARACTER_CONFIG.iron_man.maxHp,
+    maxShield: CHARACTER_CONFIG.iron_man.maxShield,
+    moveSpeed: CHARACTER_CONFIG.iron_man.moveSpeed,
+    desc: 'Chest Unibeam • Repulsor Flight • Micro-Missiles • Arc Overdrive • Nano-Shield',
+    tags: ['UNIBEAM', 'FLIGHT', 'MISSILES', 'NANO SHLD'],
+    source: CHARACTER_CONFIG.iron_man
   },
   ...HYBRID_CREATURES.map(c => {
     const meta = {

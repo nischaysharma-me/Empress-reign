@@ -18,6 +18,7 @@ signal toggle_sound_pressed
 signal toggle_autofire_pressed
 signal signature_pressed(idx: int)
 signal action_pressed(act: String)
+signal action_released(act: String)
 signal replay_pressed
 signal lobby_pressed
 signal pause_toggled
@@ -64,8 +65,12 @@ var _minimap: _RadarMinimap
 var _vignette_dmg: ColorRect
 var _vignette_storm: ColorRect
 var _vignette_dim: ColorRect
+var _cross: Label
 var _hit_marker: Label
 var _hit_timer := 0.0
+var _charge_box: VBoxContainer
+var _charge_bar: ProgressBar
+var _charge_lbl: Label
 var _end_title: Label
 var _end_sub: Label
 var _dmg_layer: Control
@@ -267,7 +272,8 @@ func _build_title(selected_id: String, mode: String, diff: String, seed_val: int
 	bottom.add_child(cta_row)
 
 	var lib_btn := Button.new()
-	lib_btn.text = "CHARACTER LIBRARY (8)"
+	var total_chars := CharacterRoster.get_all().size()
+	lib_btn.text = "CHARACTER LIBRARY (%d)" % total_chars
 	lib_btn.custom_minimum_size = Vector2(226, 48)
 	lib_btn.add_theme_font_size_override("font_size", 16)
 	_style_btn(lib_btn, COL_EMPRESS, true, 12)
@@ -294,7 +300,7 @@ func _build_title(selected_id: String, mode: String, diff: String, seed_val: int
 	cta_row.add_child(exit_title_btn)
 
 	_map_seed_lbl = Label.new()
-	_map_seed_lbl.text = "WFC CITADEL SEED #%d  •  8 FIGHTERS READY" % seed_val
+	_map_seed_lbl.text = "WFC CITADEL SEED #%d  •  %d FIGHTERS READY" % [seed_val, CharacterRoster.get_all().size()]
 	_map_seed_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_map_seed_lbl.add_theme_font_size_override("font_size", 12)
 	_map_seed_lbl.add_theme_color_override("font_color", Color(0.62, 0.69, 0.84))
@@ -314,7 +320,7 @@ func _build_library_modal() -> void:
 	var hdr := HBoxContainer.new()
 	outer.add_child(hdr)
 	var htitle := Label.new()
-	htitle.text = "CHARACTER LIBRARY  —  SELECT YOUR CHAMPION (8)"
+	htitle.text = "CHARACTER LIBRARY  —  SELECT YOUR CHAMPION (%d)" % CharacterRoster.get_all().size()
 	htitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	htitle.add_theme_font_size_override("font_size", 24)
 	htitle.add_theme_color_override("font_color", COL_GOLD)
@@ -330,12 +336,19 @@ func _build_library_modal() -> void:
 	)
 	hdr.add_child(close_btn)
 
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	outer.add_child(scroll)
+
 	var grid := GridContainer.new()
-	grid.columns = 4
+	grid.columns = 3
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 12)
-	outer.add_child(grid)
+	scroll.add_child(grid)
 
 	for cfg in CharacterRoster.get_all():
 		var card := PanelContainer.new()
@@ -393,6 +406,12 @@ func _build_library_modal() -> void:
 				m.position.y = -sb.position.y
 			if cfg["id"] == "doom" or cfg["id"] == "empress":
 				_pbr.apply_character_pbr(m, cfg["id"], false)
+			var card_anim := _find_anim_player_recursive(m)
+			if card_anim != null and card_anim.has_animation("Idle"):
+				var idle_clip := card_anim.get_animation("Idle")
+				if idle_clip != null:
+					idle_clip.loop_mode = Animation.LOOP_LINEAR
+				card_anim.play("Idle")
 		_lib_spinners.append(pivot)
 
 		var nm := Label.new()
@@ -436,6 +455,15 @@ func _aabb(n: Node, xf: Transform3D) -> AABB:
 			out = out.merge(cb) if any else cb
 			any = true
 	return out
+
+func _find_anim_player_recursive(n: Node) -> AnimationPlayer:
+	if n is AnimationPlayer:
+		return n
+	for ch in n.get_children():
+		var found := _find_anim_player_recursive(ch)
+		if found != null:
+			return found
+	return null
 
 func _build_hud() -> void:
 	hud_layer = Control.new()
@@ -566,14 +594,18 @@ func _build_hud() -> void:
 	_minimap.size = Vector2(150, 150)
 	hud_layer.add_child(_minimap)
 
-	# Center Crosshair + Hit-marker
-	var cross := Label.new()
-	cross.text = "+"
-	cross.set_anchors_preset(Control.PRESET_CENTER)
-	cross.position = Vector2(-10, -14)
-	cross.add_theme_font_size_override("font_size", 24)
-	cross.add_theme_color_override("font_color", Color(1, 1, 1, 0.72))
-	hud_layer.add_child(cross)
+	# Center Crosshair + Hit-marker + Plasma Charge HUD Meter
+	_cross = Label.new()
+	_cross.text = "+"
+	_cross.set_anchors_preset(Control.PRESET_CENTER)
+	_cross.offset_left = -24
+	_cross.offset_right = 24
+	_cross.offset_top = -16
+	_cross.offset_bottom = 16
+	_cross.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cross.add_theme_font_size_override("font_size", 22)
+	_cross.add_theme_color_override("font_color", Color(1, 1, 1, 0.80))
+	hud_layer.add_child(_cross)
 
 	_hit_marker = Label.new()
 	_hit_marker.text = "✕"
@@ -583,6 +615,28 @@ func _build_hud() -> void:
 	_hit_marker.add_theme_color_override("font_color", COL_GOLD)
 	_hit_marker.visible = false
 	hud_layer.add_child(_hit_marker)
+
+	_charge_box = VBoxContainer.new()
+	_charge_box.set_anchors_preset(Control.PRESET_CENTER)
+	_charge_box.position = Vector2(-86, 22)
+	_charge_box.custom_minimum_size = Vector2(172, 30)
+	_charge_box.add_theme_constant_override("separation", 2)
+	_charge_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_charge_box.visible = false
+	hud_layer.add_child(_charge_box)
+
+	_charge_bar = _make_bar(COL_DOOM, 7)
+	_charge_bar.max_value = 1.0
+	_charge_bar.value = 0.0
+	_charge_box.add_child(_charge_bar)
+
+	_charge_lbl = Label.new()
+	_charge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_charge_lbl.add_theme_font_size_override("font_size", 11)
+	_charge_lbl.add_theme_color_override("font_color", COL_GOLD)
+	_charge_lbl.add_theme_color_override("font_shadow_color", Color.BLACK)
+	_charge_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	_charge_box.add_child(_charge_lbl)
 
 	# Bottom-center 5 Signature Power Cooldown Cards + Auto-Fire pill
 	var sig_bar := VBoxContainer.new()
@@ -670,7 +724,11 @@ func _build_touch_controls() -> void:
 		tb.custom_minimum_size = Vector2(spec[3], spec[3])
 		_style_btn(tb, spec[4], true, spec[3] / 2)
 		var act: String = spec[5]
-		tb.pressed.connect(func(): action_pressed.emit(act))
+		if act == "fire" or act == "heavy":
+			tb.button_down.connect(func(): action_pressed.emit(act))
+			tb.button_up.connect(func(): action_released.emit(act))
+		else:
+			tb.pressed.connect(func(): action_pressed.emit(act))
 		touch_layer.add_child(tb)
 
 func _build_pause_modal() -> void:
@@ -832,7 +890,7 @@ func set_selected_char(id: String) -> void:
 	_selected_char_lbl.add_theme_color_override("font_color", c["accent"])
 
 func set_map_seed(seed_val: int) -> void:
-	_map_seed_lbl.text = "WFC CITADEL SEED #%d  •  8 FIGHTERS READY" % seed_val
+	_map_seed_lbl.text = "WFC CITADEL SEED #%d  •  %d FIGHTERS READY" % [seed_val, CharacterRoster.get_all().size()]
 
 func set_sound_enabled(en: bool) -> void:
 	_sound_btn.text = "SFX: ON" if en else "SFX: OFF"
@@ -858,6 +916,23 @@ func flash_hit(crit := false) -> void:
 	_hit_marker.visible = true
 	_hit_marker.add_theme_color_override("font_color", COL_GOLD if crit else Color.WHITE)
 	_hit_timer = 0.14
+
+func set_reticle_locked(locked: bool, accent := COL_DOOM) -> void:
+	if _cross == null: return
+	_cross.text = "[+]" if locked else "+"
+	_cross.add_theme_color_override("font_color", accent if locked else Color(1, 1, 1, 0.80))
+
+func update_charge_meter(active: bool, level: float, label_txt: String, col: Color) -> void:
+	if _charge_box == null: return
+	_charge_box.visible = active and level > 0.02
+	if not _charge_box.visible: return
+	_charge_bar.value = clampf(level, 0.0, 1.0)
+	var fg := _charge_bar.get_theme_stylebox("fill") as StyleBoxFlat
+	if fg != null:
+		fg.bg_color = COL_GOLD if level >= 0.98 else col
+	var pct := int(round(clampf(level, 0.0, 1.0) * 100.0))
+	_charge_lbl.text = ("MAX %s!" % label_txt) if level >= 0.98 else ("%s • %d%%" % [label_txt, pct])
+	_charge_lbl.add_theme_color_override("font_color", COL_GOLD if level >= 0.98 else col)
 
 func spawn_damage_number(screen_pos: Vector2, txt: String, col: Color, big := false) -> void:
 	var l := Label.new()

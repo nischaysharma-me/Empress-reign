@@ -595,6 +595,66 @@ export function buildCharacterMaterialByName(matName, charId, cache = {}, lite =
     }
   }
 
+  // --- Iron Man (Mark LXXXV Sculta GLB) Materials ---
+  if (charId === 'iron_man') {
+    if (n.includes('iron_arc_cyan') || n.includes('iron_eye_glow')) {
+      return new THREE.MeshStandardMaterial({
+        color: 0xbef8ff,
+        emissive: 0x38e8ff,
+        emissiveIntensity: n.includes('eye') ? 3.0 : 2.6,
+        roughness: 0.1,
+        metalness: 0.1,
+        side
+      });
+    }
+    const micro = _cachedSet(cache, 'ironMicro', () => createCharacterMicroPBR('doom'));
+    if (n.includes('iron_gold')) {
+      return makeMat({
+        color: 0xf0bc38,
+        normalMap: micro.normalMap,
+        normalScale: new THREE.Vector2(0.28, 0.28),
+        metalness: 0.95,
+        roughness: 0.19,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.10,
+        envMapIntensity: 1.85,
+        side
+      });
+    }
+    if (n.includes('iron_silver')) {
+      return makeMat({
+        color: 0xc8d2de,
+        metalness: 0.96,
+        roughness: 0.16,
+        clearcoat: 0.75,
+        clearcoatRoughness: 0.08,
+        envMapIntensity: 1.9,
+        side
+      });
+    }
+    if (n.includes('iron_dark_frame')) {
+      return makeMat({
+        color: 0x222731,
+        metalness: 0.86,
+        roughness: 0.40,
+        envMapIntensity: 1.35,
+        side
+      });
+    }
+    // iron_crimson + fallback
+    return makeMat({
+      color: 0xc8151b,
+      normalMap: micro.normalMap,
+      normalScale: new THREE.Vector2(0.25, 0.25),
+      metalness: 0.92,
+      roughness: 0.22,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.85,
+      side
+    });
+  }
+
   // Fallback by character theme
   const isDoom = charId === 'doom';
   const fallback = _cachedSet(cache, isDoom ? 'doomSilver' : 'burgundy', () =>

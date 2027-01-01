@@ -90,6 +90,37 @@ export class EffectsManager {
       return { mesh, mat, active: false, life: 0, maxLife: 1.1 };
     });
 
+    // 3b. Pooled 3D Collimated Dual-Cylinder Plasma Beams (Iron Man Plasma Beam, Chain Lightning, Siege Rail!)
+    const pCoreGeo = new THREE.CylinderGeometry(0.18, 0.24, 1, 10, 1, false);
+    pCoreGeo.rotateX(Math.PI / 2);
+    pCoreGeo.translate(0, 0, 0.5);
+    const pOuterGeo = new THREE.CylinderGeometry(0.46, 0.62, 1, 12, 1, true);
+    pOuterGeo.rotateX(Math.PI / 2);
+    pOuterGeo.translate(0, 0, 0.5);
+    this.plasmaBeams = Array.from({ length: 10 }, () => {
+      const group = new THREE.Group();
+      const cMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const oMat = new THREE.MeshBasicMaterial({
+        color: 0x38e8ff,
+        transparent: true,
+        opacity: 0.62,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      group.add(new THREE.Mesh(pCoreGeo, cMat), new THREE.Mesh(pOuterGeo, oMat));
+      group.visible = false;
+      this.scene.add(group);
+      return { group, cMat, oMat, active: false, life: 0, maxLife: 0.36, length: 18, width: 1 };
+    });
+    this._plasmaBeamCursor = 0;
+
     // 4. Instanced white impact flash spheres (1 draw call TOTAL!)
     const flashGeo = new THREE.IcosahedronGeometry(1, 1);
     const flashMat = new THREE.MeshBasicMaterial({
@@ -233,6 +264,23 @@ export class EffectsManager {
       this.impactLight.intensity = Math.min(30, scale * 7);
       this._impactLightLife = 0.12;
     }
+  }
+
+  plasmaBeam(origin, dir, length = 18, color = 0x38e8ff, width = 1.0, dur = 0.36) {
+    if (!this.plasmaBeams || this.plasmaBeams.length === 0) return;
+    const pb = this.plasmaBeams[this._plasmaBeamCursor];
+    this._plasmaBeamCursor = (this._plasmaBeamCursor + 1) % this.plasmaBeams.length;
+    pb.active = true;
+    pb.life = dur;
+    pb.maxLife = dur;
+    pb.length = Math.max(1.5, length);
+    pb.width = width;
+    pb.oMat.color.setHex(color);
+    pb.cMat.color.setHex(0xffffff);
+    pb.group.position.set(origin.x, origin.y, origin.z);
+    pb.group.lookAt(origin.x + dir.x * 10, origin.y + dir.y * 10, origin.z + dir.z * 10);
+    pb.group.scale.set(width, width, pb.length);
+    pb.group.visible = true;
   }
 
   burstAllWays(pos, color = 0x27f584, count = 18, speed = 15, life = 0.45) {
@@ -456,6 +504,23 @@ export class EffectsManager {
       const p = b.life / b.maxLife;
       b.mat.opacity = p * 0.72;
       b.mesh.scale.set(p * 1.15 + 0.12, 1, p * 1.15 + 0.12);
+    }
+
+    // 3b. Collimated 3D Plasma Beams
+    for (let i = 0; i < this.plasmaBeams.length; i++) {
+      const pb = this.plasmaBeams[i];
+      if (!pb.active) continue;
+      pb.life -= dt;
+      if (pb.life <= 0) {
+        pb.active = false;
+        pb.group.visible = false;
+        continue;
+      }
+      const bt = 1 - pb.life / pb.maxLife;
+      const w = pb.width * (bt < 0.18 ? 1.25 : Math.max(0.06, 1.25 * (1 - (bt - 0.18) / 0.82)));
+      pb.group.scale.set(w, w, pb.length);
+      pb.cMat.opacity = (1 - bt) * 0.96;
+      pb.oMat.opacity = (1 - bt) * 0.65;
     }
 
     // 4. Instanced white flashes

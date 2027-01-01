@@ -12,7 +12,7 @@ import { MobileControls } from './mobile.js';
 import { HYBRID_CREATURES, HYBRID_BY_ID, spawnHybridCreature } from './creatures.js';
 import { CHARACTER_LIBRARY, LIBRARY_BY_ID, getCharacterConfig } from './roster.js';
 import { bakeCharacterPortraits } from './previews.js';
-import { EffekseerManager } from './effekseer.js';
+import { EffekseerManager, getPlasmaProfile } from './effekseer.js';
 import { YukaAIManager } from './ai.js';
 import { QUALITY, ACTIVE_QUALITY_MODE, setSavedQualityMode } from './quality.js';
 
@@ -40,6 +40,11 @@ const _camFwd = new THREE.Vector3();
 const _pMat = new THREE.Matrix4();
 const _pZeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
 const _pQuat = new THREE.Quaternion();
+const _pSpinQuat = new THREE.Quaternion();
+const _zFwd = new THREE.Vector3(0, 0, 1);
+const _aimCamFwd = new THREE.Vector3();
+const _aimMuz = new THREE.Vector3();
+const _aimTarget = new THREE.Vector3();
 const _pFlatQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
 const _pEuler = new THREE.Euler();
 const _pPos = new THREE.Vector3();
@@ -131,7 +136,7 @@ class BattleRoyaleGame {
 
     // Camera control
     this.camYaw = 0;
-    this.camPitch = 0.26;
+    this.camPitch = 0.15;
     this.isPointerLocked = false;
     this.isDragging = false;
     this.lastMouse = { x: 0, y: 0 };
@@ -240,7 +245,11 @@ class BattleRoyaleGame {
         life: 0,
         heavy: false,
         culled: false,
-        trailAccum: 0
+        trailAccum: 0,
+        trailStep: 0,
+        charId: 'doom',
+        boltScale: [1, 1, 1.8],
+        ringScale: 1.2
       };
     });
     this._projCursor = 0;
@@ -324,15 +333,19 @@ class BattleRoyaleGame {
     }
     this.showcaseGroup.clear();
     const doom = this.chars.spawnInstance('doom');
-    doom.root.position.set(-2.35, 0, 0);
+    doom.root.position.set(-2.85, 0, 0);
     doom.root.rotation.y = -Math.PI / 2 - 0.15;
 
+    const ironMan = this.chars.spawnInstance('iron_man');
+    ironMan.root.position.set(0, 0, -0.85);
+    ironMan.root.rotation.y = Math.PI;
+
     const empress = this.chars.spawnInstance('empress');
-    empress.root.position.set(2.35, 0, 0);
+    empress.root.position.set(2.85, 0, 0);
     empress.root.rotation.y = Math.PI / 2 + 0.15;
 
-    this.showcaseGroup.add(doom.root, empress.root);
-    this.showcaseModels = [doom, empress];
+    this.showcaseGroup.add(doom.root, ironMan.root, empress.root);
+    this.showcaseModels = [doom, ironMan, empress];
   }
 
   _bindEvents() {
@@ -587,24 +600,31 @@ class BattleRoyaleGame {
 
   _createChargeOrb() {
     this.chargeOrb = new THREE.Group();
-    this.chargeCoreMat = new THREE.MeshBasicMaterial({ color: 0x27f584 });
+    this.chargeCoreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     this.chargeHaloMat = new THREE.MeshBasicMaterial({
       color: 0x27f584,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.46,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
-    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.28, 1), this.chargeCoreMat);
-    const halo = new THREE.Mesh(new THREE.SphereGeometry(0.52, 12, 12), this.chargeHaloMat);
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24, 1), this.chargeCoreMat);
+    const halo = new THREE.Mesh(new THREE.SphereGeometry(0.48, 12, 12), this.chargeHaloMat);
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.62, 0.045, 8, 24),
+      new THREE.TorusGeometry(0.58, 0.045, 8, 24),
       this.chargeHaloMat
     );
+    const ring2 = new THREE.Mesh(
+      new THREE.TorusGeometry(0.54, 0.038, 8, 24),
+      this.chargeHaloMat
+    );
+    ring2.rotation.z = Math.PI * 0.5;
     this.chargeOrbRing = ring;
+    this.chargeOrbRing2 = ring2;
     this.chargeLight = new THREE.PointLight(0x27f584, 0, 12, 1.8);
-    this.chargeOrb.add(core, halo, ring, this.chargeLight);
+    this.chargeOrb.add(core, halo, ring, ring2, this.chargeLight);
     this.chargeOrb.visible = false;
+    this._chargeEfkAccum = 0;
     this.scene.add(this.chargeOrb);
   }
 
@@ -655,28 +675,40 @@ class BattleRoyaleGame {
   }
 
   _fireChargedPrimary(f, charge) {
+    const prof = getPlasmaProfile(f.id);
     f.cds.primary = f.cfg.primaryCd * (1.2 + charge * 0.8);
     f.recoil = 1 + charge * 1.1;
     const dir = this._getAimDirection(f, _aimVec);
     const isDoom = f.id === 'doom';
+    const isIron = f.id === 'iron_man';
     const isMax = charge >= 0.99;
+    const theme = this._getAttackTheme(f);
+    const shotCol = isMax ? 0xffd166 : prof.color;
 
+    f.yaw = Math.atan2(-dir.x, -dir.z);
     this._spawnProjectile(f, dir, {
-      speed: (isDoom ? 62 : 58) * (1 + charge * 0.35),
-      damage: (isDoom ? 16 : 15) * (1 + charge * 2.4),
-      radius: 0.28 + charge * 0.56,
-      splash: charge >= 0.45 ? 3.5 + charge * 4.5 : 0,
-      color: isMax ? 0xffd166 : (isDoom ? 0x27f584 : 0xc77dff),
-      life: 2.1,
-      heavy: charge >= 0.5
+      speed: prof.speed * (1 + charge * 0.32),
+      damage: (isIron ? 18 : 16) * (1 + charge * 2.2),
+      radius: 0.30 + charge * 0.54,
+      splash: charge >= 0.45 ? 3.6 + charge * 4.4 : 0,
+      color: shotCol,
+      life: 2.15,
+      heavy: charge >= 0.5,
+      charId: f.id
     });
 
-    _v1.set(f.x, f.y + 1.5, f.z);
-    this.fx.burst(_v1, isMax ? 0xffd166 : f.cfg.accent, Math.round(8 + charge * 18), 8 + charge * 8, 0.32);
+    this._triggerAttackAnim(f, charge >= 0.5 ? (prof.isBeam ? 'unibeam' : 'heavy') : 'primary');
+    _v1.set(f.x + dir.x * 1.15, f.y + 1.5, f.z + dir.z * 1.15);
+    if (prof.isBeam || charge >= 0.65) {
+      this.fx.plasmaBeam(_v1, dir, 18 + charge * 16, shotCol, 0.55 + charge * 0.55, 0.28 + charge * 0.16);
+    }
+    this.effekseer.play(charge >= 0.5 ? prof.heavyEfk : prof.shootEfk, _v1.x, _v1.y, _v1.z, 1.0 + charge * 0.55, { dir, color: shotCol });
+    this.fx.burst(_v1, shotCol, Math.round(8 + charge * 18), 8 + charge * 8, 0.32);
     if (f.isPlayer) {
-      sound.releaseCharged(isDoom, charge);
+      sound.releaseCharged(isDoom || isIron, charge);
       this.screenShake = Math.max(this.screenShake, 0.1 + charge * 0.3);
-      if (isMax) this.ui.showBanner(isDoom ? 'OVERCHARGED PLASMA!' : 'OVERCHARGED SHARD!', 900);
+      this._fovPunch = Math.max(this._fovPunch || 0, 2.5 + charge * 3.5);
+      if (isMax) this.ui.showBanner(`MAX ${prof.label}!`, 950);
     }
   }
 
@@ -1158,10 +1190,10 @@ class BattleRoyaleGame {
               this._breakMirrorDimension(other);
               shatteredDim = true;
             } else {
-              this._applyDamage(other, 60, actor, true);
               const safeDist = Math.max(0.25, dist);
               const nx = dx / safeDist;
               const nz = dz / safeDist;
+              this._applyDamage(other, 60, actor, true, false, { x: nx, y: 0.25, z: nz }, true);
               const kb = 26;
               other.vx += nx * kb;
               other.vz += nz * kb;
@@ -1350,6 +1382,192 @@ class BattleRoyaleGame {
         this.fx.shockwave({ x: actor.x, y: 0.5, z: actor.z }, 0xffd166, 8.5, 0.55);
         sound.shield();
         this.ui.showBanner(isPlayer ? 'INFINITE SHIELD ACTIVE!' : `${actor.name}: INFINITE SHIELD!`, 1400);
+      }
+    } else if (actor.id === 'iron_man') {
+      if (def.id === 'unibeam') {
+        const dir = aiDir
+          ? aiDir.clone()
+          : (this._findAutoShootDir(actor, _v4) ? _v4 : this._getAimDirection(actor, _aimVec));
+        this._spawnProjectileBatch(actor, 1, dir, 0, {
+          speed: 78,
+          damage: isPlayer ? 56 : 36,
+          radius: 0.78,
+          splash: 7.5,
+          color: 0x38e8ff,
+          life: 2.2,
+          heavy: true
+        });
+        this._triggerAttackAnim(actor, 'unibeam');
+        this.chars.playAnim(actor.inst, 'Attack_Heavy', { loop: false, fade: 0.08, speed: 1.15, force: true });
+        this.effekseer.play('iron_unibeam', actor.x + dir.x * 1.1, actor.y + 1.62, actor.z + dir.z * 1.1, 1.15, { dir, color: 0x38e8ff });
+        this.fx.shockwave({ x: actor.x, y: actor.y + 1.4, z: actor.z }, 0x38e8ff, 7.5, 0.42);
+        sound.releaseCharged(true, 1.0);
+        if (isPlayer) {
+          this.screenShake = Math.max(this.screenShake, 0.44);
+          this._fovPunch = Math.max(this._fovPunch || 0, 5.5);
+          this.ui.showBanner('ARC UNIBEAM!', 1150);
+        }
+      } else if (def.id === 'fly') {
+        actor.flyTimer = isPlayer ? 8.0 : 6.5;
+        this._triggerAttackAnim(actor, 'cast');
+        this.effekseer.play('iron_flight', actor.x, actor.y + 0.4, actor.z, 1.15, { color: 0x38e8ff });
+        this.fx.shockwave({ x: actor.x, y: actor.y + 0.3, z: actor.z }, 0x38e8ff, 6.2, 0.38);
+        this.fx.shockwave({ x: actor.x, y: actor.y + 0.5, z: actor.z }, 0xffc83d, 4.8, 0.32);
+        sound.dash();
+        this.ui.showBanner(isPlayer ? 'REPULSOR FLIGHT — SPACE/CTRL' : `${actor.name} TAKES FLIGHT!`, 1300);
+      } else if (def.id === 'missiles') {
+        const dir = aiDir
+          ? aiDir.clone()
+          : (this._findAutoShootDir(actor, _v4) ? _v4 : this._getAimDirection(actor, _aimVec));
+        this._spawnProjectileBatch(actor, 5, dir, 0.44, {
+          speed: 64,
+          damage: isPlayer ? 28 : 18,
+          radius: 0.44,
+          splash: 4.8,
+          color: 0xffc83d,
+          life: 2.1,
+          heavy: true
+        });
+        this._triggerAttackAnim(actor, 'multi');
+        this.chars.playAnim(actor.inst, 'Attack_Primary', { loop: false, fade: 0.08, speed: 1.0, force: true });
+        this.effekseer.play('iron_missiles', actor.x + dir.x * 1.0, actor.y + 1.85, actor.z + dir.z * 1.0, 1.25, { dir, color: 0xffc83d });
+        sound.heavy(true);
+        if (isPlayer) {
+          this.screenShake = Math.max(this.screenShake, 0.32);
+          this._fovPunch = Math.max(this._fovPunch || 0, 3.5);
+          this.ui.showBanner('MICRO-MISSILE BARRAGE ×5!', 1100);
+        }
+      } else if (def.id === 'overdrive') {
+        actor.powerTimer = Math.max(actor.powerTimer, 6.5);
+        actor.shield = Math.min(actor.maxShield, actor.shield + 45);
+        this._triggerAttackAnim(actor, 'cast');
+        this.chars.playAnim(actor.inst, 'Attack_Ult', { loop: false, fade: 0.1, speed: 1.2, force: true });
+        this.effekseer.play('iron_overdrive', actor.x, actor.y + 1.25, actor.z, 1.25, { color: 0x38e8ff });
+        this.fx.shockwave({ x: actor.x, y: actor.y + 0.5, z: actor.z }, 0x38e8ff, 7.0, 0.45);
+        this.fx.shockwave({ x: actor.x, y: actor.y + 0.8, z: actor.z }, 0xffc83d, 5.5, 0.38);
+        sound.pickup();
+        this.ui.showBanner(isPlayer ? 'ARC REACTOR OVERDRIVE!' : `${actor.name}: ARC OVERDRIVE!`, 1400);
+      } else if (def.id === 'nanoshield') {
+        actor.infShieldTimer = 6.0;
+        actor.shield = actor.maxShield;
+        actor.inst.shieldDome.visible = true;
+        this._triggerAttackAnim(actor, 'cast');
+        this.chars.playAnim(actor.inst, 'Attack_Heavy', { loop: false, fade: 0.1, speed: 1.1, force: true });
+        this.effekseer.play('iron_shield', actor.x, actor.y + 1.25, actor.z, 1.2, { color: 0x38e8ff });
+        this.fx.shockwave({ x: actor.x, y: actor.y + 0.5, z: actor.z }, 0x38e8ff, 8.2, 0.52);
+        sound.shield();
+        this.ui.showBanner(isPlayer ? 'NANOTECH INFINITE SHIELD!' : `${actor.name}: NANO-SHIELD!`, 1400);
+      }
+    } else {
+      // Bespoke animated Effekseer signature powers for ALL 6 Hybrid Creatures!
+      const dir = aiDir
+        ? aiDir.clone()
+        : (this._findAutoShootDir(actor, _v4) ? _v4 : this._getAimDirection(actor, _aimVec));
+      const col = actor.cfg.accent;
+      const aoeDmg = (radius, dmg, isCritHit = true, kb = 18) => {
+        for (let i = 0; i < this.fighters.length; i++) {
+          const other = this.fighters[i];
+          if (!other.alive || other === actor || other.teamOwner === actor) continue;
+          const dx = other.x - actor.x;
+          const dz = other.z - actor.z;
+          const d = Math.hypot(dx, dz);
+          if (d <= radius) {
+            const sd = Math.max(0.2, d);
+            const hd = { x: dx / sd, y: 0.25, z: dz / sd };
+            this._applyDamage(other, dmg, actor, isCritHit, false, hd, true);
+            other.vx += (dx / sd) * kb;
+            other.vz += (dz / sd) * kb;
+            other.vy = Math.max(other.vy, 6.5);
+          }
+        }
+        for (let i = 0; i < this.practiceTargets.length; i++) {
+          const t = this.practiceTargets[i];
+          if (Math.hypot(t.x - actor.x, t.z - actor.z) <= radius) {
+            this._hitPracticeTarget(t, dmg, isCritHit);
+          }
+        }
+      };
+
+      if (def.id === 'ward' || def.id === 'aegis' || def.id === 'armor') {
+        actor.shieldTimer = 5.5;
+        actor.shield = actor.maxShield;
+        actor.inst.shieldDome.visible = true;
+        this._triggerAttackAnim(actor, 'cast');
+        this.effekseer.play('iron_shield', actor.x, actor.y + 1.25, actor.z, 1.15, { color: col });
+        this.fx.shockwave({ x: actor.x, y: actor.y + 0.4, z: actor.z }, col, 6.2, 0.45);
+        sound.shield();
+        if (isPlayer) this.ui.showBanner(`${actor.name}: ${def.name}!`, 1150);
+      } else if (def.id === 'glide') {
+        actor.flyTimer = isPlayer ? 6.0 : 4.8;
+        this._triggerAttackAnim(actor, 'cast');
+        this.effekseer.play('iron_flight', actor.x, actor.y + 0.4, actor.z, 1.15, { color: col });
+        this.fx.shockwave({ x: actor.x, y: actor.y + 0.3, z: actor.z }, col, 5.5, 0.38);
+        sound.dash();
+        if (isPlayer) this.ui.showBanner('GLIDE FLIGHT — SPACE/CTRL', 1200);
+      } else if (def.id === 'venom' || def.id === 'cannon' || def.id === 'sting') {
+        this._triggerAttackAnim(actor, 'unibeam');
+        this._spawnProjectileBatch(actor, 1, dir, 0, {
+          speed: 74, damage: isPlayer ? 48 : 30, radius: 0.72, splash: 6.5, color: col, life: 2.1, heavy: true
+        });
+        this.effekseer.play('beam_lance', actor.x + dir.x * 1.1, actor.y + 1.55, actor.z + dir.z * 1.1, 1.1, { dir, color: col });
+        sound.releaseCharged(true, 0.9);
+        if (isPlayer) {
+          this.screenShake = Math.max(this.screenShake, 0.36);
+          this._fovPunch = Math.max(this._fovPunch || 0, 4.5);
+          this.ui.showBanner(`${def.name} BEAM!`, 1100);
+        }
+      } else if (def.id === 'slither' || def.id === 'charge' || def.id === 'blink' || def.id === 'phase' || def.id === 'leap' || def.id === 'pounce') {
+        this._triggerAttackAnim(actor, 'pounce');
+        actor.dashTimer = 0.28;
+        actor.dashDir.set(dir.x, 0, dir.z).normalize();
+        if (def.id === 'leap' || def.id === 'pounce') {
+          actor.vy = Math.max(actor.vy, 10.5);
+        }
+        this.effekseer.play('dash', actor.x, actor.y + 1.0, actor.z, 1.25, { dir, color: col });
+        this.fx.shockwave({ x: actor.x, y: actor.y + 0.3, z: actor.z }, col, 4.8, 0.36);
+        sound.dash();
+        if (isPlayer) {
+          this._fovPunch = Math.max(this._fovPunch || 0, 4.8);
+          this.ui.showBanner(`${def.name}!`, 900);
+        }
+      } else if (def.id === 'slam' || def.id === 'erupt' || def.id === 'quake' || def.id === 'coil' || def.id === 'roar' || def.id === 'frost' || def.id === 'flare' || def.id === 'rune') {
+        const isSlam = def.id === 'slam' || def.id === 'erupt' || def.id === 'quake' || def.id === 'coil';
+        this._triggerAttackAnim(actor, isSlam ? 'slam' : 'ult');
+        const radius = (def.id === 'quake' || def.id === 'erupt' || def.id === 'roar') ? 12.0 : 10.2;
+        this.effekseer.play('slam_burst', actor.x, actor.y + 0.4, actor.z, 1.15, { color: col });
+        this.fx.shockwave({ x: actor.x, y: actor.y + 0.35, z: actor.z }, col, radius, 0.56);
+        this.fx.breakFloor(actor.x, actor.z, radius * 0.72, 8);
+        this.physics.applyExplosionImpulse(actor.x, actor.y + 0.6, actor.z, radius * 1.3, 620, 0.55);
+        aoeDmg(radius, isPlayer ? 42 : 26, true, 20);
+        sound.explosion();
+        if (isPlayer) {
+          this.screenShake = Math.max(this.screenShake, 0.40);
+          this._fovPunch = Math.max(this._fovPunch || 0, 4.5);
+          this.ui.showBanner(`${actor.name}: ${def.name}!`, 1250);
+        }
+      } else if (def.id === 'fang' || def.id === 'slash' || def.id === 'scythe') {
+        this._triggerAttackAnim(actor, 'slash');
+        this.effekseer.play('slash_arc', actor.x + dir.x * 0.9, actor.y + 1.45, actor.z + dir.z * 0.9, 1.15, { dir, color: col });
+        this._spawnProjectileBatch(actor, 3, dir, 0.34, {
+          speed: 62, damage: isPlayer ? 28 : 18, radius: 0.46, splash: 3.6, color: col, life: 1.85, heavy: true
+        });
+        sound.heavy(false);
+        if (isPlayer) {
+          this.screenShake = Math.max(this.screenShake, 0.24);
+          this.ui.showBanner(`${def.name} SLASH!`, 950);
+        }
+      } else if (def.id === 'shards' || def.id === 'shard' || def.id === 'meteor') {
+        const isMeteor = def.id === 'meteor';
+        this._triggerAttackAnim(actor, isMeteor ? 'heavy' : 'multi');
+        this._spawnProjectileBatch(actor, isMeteor ? 3 : 5, dir, isMeteor ? 0.38 : 0.48, {
+          speed: isMeteor ? 52 : 66, damage: isPlayer ? (isMeteor ? 38 : 22) : 18, radius: isMeteor ? 0.72 : 0.42, splash: isMeteor ? 6.5 : 3.2, color: col, life: 2.0, heavy: isMeteor
+        });
+        this.effekseer.play(isMeteor ? 'slam_burst' : 'iron_missiles', actor.x + dir.x * 1.1, actor.y + 1.6, actor.z + dir.z * 1.1, 1.1, { dir, color: col });
+        sound.heavy(isMeteor);
+        if (isPlayer) {
+          this.screenShake = Math.max(this.screenShake, 0.28);
+          this.ui.showBanner(`${def.name} BARRAGE!`, 1050);
+        }
       }
     }
   }
@@ -1629,6 +1847,12 @@ class BattleRoyaleGame {
       hitFlash: 0,
       emissiveState: 0, // 0 = base, 1 = power buff, 2 = hit flash
       recoil: 0,
+      atkKind: '',
+      atkT: 0,
+      atkDur: 0.28,
+      atkSide: 1,
+      hitStagger: 0,
+      chargeCoil: 0,
       aiStrafeDir: Math.random() > 0.5 ? 1 : -1,
       aiDecisionTimer: 0.5 + Math.random() * 1.2
     };
@@ -1673,11 +1897,51 @@ class BattleRoyaleGame {
     }
 
     _v1.set(f.x, f.y + 1.1, f.z);
-    this.effekseer.play('dash', f.x, f.y + 1.1, f.z, 1.0);
+    this.effekseer.play('dash', f.x, f.y + 1.1, f.z, 1.0, { dir: f.dashDir, color: f.cfg.accent });
     this.fx.burst(_v1, f.cfg.accent, 14, 10, 0.35);
     if (f.isPlayer) {
       sound.dash();
+      this._fovPunch = Math.max(this._fovPunch || 0, 4.5);
       this.screenShake = Math.max(this.screenShake, 0.22);
+    }
+  }
+
+  _getAttackTheme(f) {
+    if (f.id === 'doom') {
+      return { prefix: 'doom', primaryColor: 0x27f584, heavyColor: 0x56ff9f, multiColor: 0x27f584, ultColor: 0x27f584, shieldColor: 0x27f584, isDoom: true, isIron: false };
+    }
+    if (f.id === 'iron_man') {
+      return { prefix: 'iron', primaryColor: 0x38e8ff, heavyColor: 0x38e8ff, multiColor: 0xffc83d, ultColor: 0xffc83d, shieldColor: 0x38e8ff, isDoom: false, isIron: true };
+    }
+    if (f.id === 'empress') {
+      return { prefix: 'empress', primaryColor: 0xc77dff, heavyColor: 0xffd166, multiColor: 0xc77dff, ultColor: 0xc77dff, shieldColor: 0xffd166, isDoom: false, isIron: false };
+    }
+    const accent = f.cfg?.accent ?? 0xc77dff;
+    const isHeavyStyle = f.id === 'iron_gorgon' || f.id === 'magma_titan';
+    return { prefix: isHeavyStyle ? 'doom' : 'empress', primaryColor: accent, heavyColor: accent, multiColor: accent, ultColor: accent, shieldColor: accent, isDoom: false, isIron: false };
+  }
+
+  _triggerAttackAnim(f, kind) {
+    if (!f) return;
+    f.atkKind = kind;
+    f.atkT = 0;
+    if (kind === 'primary') {
+      f.atkSide = -(f.atkSide || 1);
+      f.atkDur = 0.26;
+    } else if (kind === 'unibeam' || kind === 'slam') {
+      f.atkDur = 0.62;
+    } else if (kind === 'slash') {
+      f.atkDur = 0.36;
+    } else if (kind === 'pounce') {
+      f.atkDur = 0.44;
+    } else if (kind === 'heavy') {
+      f.atkDur = 0.52;
+    } else if (kind === 'multi') {
+      f.atkDur = 0.44;
+    } else if (kind === 'ult') {
+      f.atkDur = 0.85;
+    } else {
+      f.atkDur = 0.42;
     }
   }
 
@@ -1688,18 +1952,119 @@ class BattleRoyaleGame {
     f.shieldTimer = 3.5;
     f.inst.shieldDome.visible = true;
     f.shield = Math.min(f.maxShield, f.shield + 28);
+    const theme = this._getAttackTheme(f);
+    this._triggerAttackAnim(f, 'cast');
     _v1.set(f.x, f.y + 0.5, f.z);
-    this.effekseer.play(f.id === 'doom' ? 'doom_shield' : 'empress_shield', f.x, f.y + 1.2, f.z, 1.05);
-    this.fx.shockwave(_v1, f.cfg.id === 'doom' ? 0x27f584 : 0xffd166, 4.5, 0.38);
+    this.effekseer.play(`${theme.prefix}_shield`, f.x, f.y + 1.2, f.z, 1.05, { color: theme.shieldColor });
+    this.fx.shockwave(_v1, theme.shieldColor, 4.5, 0.38);
     if (f.isPlayer) sound.shield();
   }
 
+  // True 3D Crosshair Raycast + Reticle Enemy Magnetism + Overhead-Camera Horizon Floor Guard:
+  // Ensures attacks ALWAYS follow the trigger/crosshair onto enemies, walls, or elevated targets,
+  // and NEVER dive into the floor due to overhead third-person camera tilt!
   _getAimDirection(f, out = _aimVec) {
-    if (f.isPlayer) {
-      this.camera.getWorldDirection(out);
-      return out.normalize();
+    _aimMuz.set(f.x - Math.sin(f.yaw) * 1.05, f.y + 1.50, f.z - Math.cos(f.yaw) * 1.05);
+    if (!f.isPlayer) {
+      let bestD = 90;
+      let bestE = null;
+      for (let i = 0; i < this.fighters.length; i++) {
+        const o = this.fighters[i];
+        if (!o.alive || o === f || o.teamOwner === f || f.teamOwner === o || (o.dimensionTimer || 0) > 0) continue;
+        const d = Math.hypot(o.x - f.x, o.z - f.z);
+        if (d < bestD) { bestD = d; bestE = o; }
+      }
+      if (bestE) {
+        const lead = Math.min(0.26, bestD / 78);
+        return out.set(
+          (bestE.x + (bestE.curMoveX || 0) * lead) - _aimMuz.x,
+          (bestE.y + 1.38) - _aimMuz.y,
+          (bestE.z + (bestE.curMoveZ || 0) * lead) - _aimMuz.z
+        ).normalize();
+      }
+      return out.set(-Math.sin(f.yaw), 0, -Math.cos(f.yaw)).normalize();
     }
-    return out.set(-Math.sin(f.yaw), 0, -Math.cos(f.yaw));
+
+    const camO = this.camera.position;
+    this.camera.getWorldDirection(_aimCamFwd).normalize();
+
+    // 1. Reticle Enemy Magnetism around the crosshair ray
+    let bestScore = 999;
+    let locked = false;
+    const autoPad = this.autoFire ? 1.4 : 1.0;
+
+    for (let i = 0; i < this.fighters.length; i++) {
+      const o = this.fighters[i];
+      if (!o.alive || o === f || o.teamOwner === f || (o.dimensionTimer || 0) > 0) continue;
+      const cx = o.x, cy = o.y + 1.38, cz = o.z;
+      const tx = cx - camO.x, ty = cy - camO.y, tz = cz - camO.z;
+      const along = tx * _aimCamFwd.x + ty * _aimCamFwd.y + tz * _aimCamFwd.z;
+      if (along < 1.5 || along > 88) continue;
+      const px = tx - _aimCamFwd.x * along;
+      const py = ty - _aimCamFwd.y * along;
+      const pz = tz - _aimCamFwd.z * along;
+      const perp = Math.hypot(px, py, pz);
+      const snapR = (1.55 + along * 0.034) * autoPad;
+      if (perp <= snapR && !this.arena.lineHitsObstacle(_aimMuz.x, _aimMuz.y, _aimMuz.z, cx, cy, cz)) {
+        const sc = perp / snapR + along * 0.004;
+        if (sc < bestScore) {
+          bestScore = sc;
+          const lead = Math.min(0.22, Math.hypot(cx - _aimMuz.x, cz - _aimMuz.z) / 85);
+          _aimTarget.set(cx + (o.curMoveX || 0) * lead, cy, cz + (o.curMoveZ || 0) * lead);
+          locked = true;
+        }
+      }
+    }
+
+    if (!locked && this.practiceTargets.length > 0) {
+      for (let i = 0; i < this.practiceTargets.length; i++) {
+        const t = this.practiceTargets[i];
+        const cx = t.x, cy = 1.6, cz = t.z;
+        const tx = cx - camO.x, ty = cy - camO.y, tz = cz - camO.z;
+        const along = tx * _aimCamFwd.x + ty * _aimCamFwd.y + tz * _aimCamFwd.z;
+        if (along < 1.5 || along > 85) continue;
+        const perp = Math.hypot(tx - _aimCamFwd.x * along, ty - _aimCamFwd.y * along, tz - _aimCamFwd.z * along);
+        const snapR = (1.5 + along * 0.032) * autoPad;
+        if (perp <= snapR && !this.arena.lineHitsObstacle(_aimMuz.x, _aimMuz.y, _aimMuz.z, cx, cy, cz)) {
+          const sc = perp / snapR + along * 0.004;
+          if (sc < bestScore) {
+            bestScore = sc;
+            _aimTarget.set(cx, cy, cz);
+            locked = true;
+          }
+        }
+      }
+    }
+
+    if (!locked) {
+      // 2. Horizon Floor Guard: looking up aims smoothly upward; neutral/overhead third-person angles
+      // project level across the arena at chest height instead of diving into the floor!
+      let hx = _aimCamFwd.x, hz = _aimCamFwd.z;
+      const hLen = Math.hypot(hx, hz);
+      if (hLen < 0.001) { hx = -Math.sin(this.camYaw); hz = -Math.cos(this.camYaw); }
+      else { hx /= hLen; hz /= hLen; }
+      const pitchLift = THREE.MathUtils.clamp((_aimCamFwd.y + 0.14) * 1.15, -0.015, 0.68);
+      _aimTarget.set(_aimMuz.x + hx * 56, _aimMuz.y + pitchLift * 56, _aimMuz.z + hz * 56);
+
+      // Converge onto elevated walls/pillars under the crosshair (ignore flat floor strikes)
+      for (let d = 6; d <= 72; d += 3) {
+        const rx = camO.x + _aimCamFwd.x * d;
+        const ry = camO.y + _aimCamFwd.y * d;
+        const rz = camO.z + _aimCamFwd.z * d;
+        if (ry < f.y + 0.75) break; // reached floor height without hitting an elevated wall
+        if (this.arena.lineHitsObstacle(camO.x, camO.y, camO.z, rx, ry, rz)) {
+          _aimTarget.set(rx, ry, rz);
+          break;
+        }
+      }
+    }
+
+    out.subVectors(_aimTarget, _aimMuz).normalize();
+    if (!locked && (f.flyTimer || 0) <= 0 && out.y < -0.02) {
+      out.y = -0.02;
+      out.normalize();
+    }
+    return out;
   }
 
   _hideProjectileInstance(p) {
@@ -1738,12 +2103,17 @@ class BattleRoyaleGame {
     return slot;
   }
 
-  _configureProjectileSlot(slot, owner, dir, { speed = 52, damage = 18, radius = 0.42, splash = 0, color = 0x27f584, life = 2.0, heavy = false }) {
+  _configureProjectileSlot(slot, owner, dir, { speed = 52, damage = 18, radius = 0.42, splash = 0, color = 0x27f584, life = 2.0, heavy = false, charId = null }) {
+    const cid = charId || owner?.id || 'doom';
+    const prof = getPlasmaProfile(cid);
     if (!slot.active) this._activeProjCount++;
     slot.active = true;
     slot.culled = false;
     slot.owner = owner;
-    slot.pos.set(owner.x, owner.y + 1.55, owner.z).addScaledVector(dir, 1.3);
+    slot.charId = cid;
+    slot.boltScale = prof.boltScale;
+    slot.ringScale = prof.ringScale;
+    slot.pos.set(owner.x, owner.y + 1.52, owner.z).addScaledVector(dir, 1.28);
     slot.rx = slot.ry = slot.rz = slot.rrx = slot.rrz = 0;
     slot.dir.copy(dir);
     slot.vel.copy(dir).multiplyScalar(speed);
@@ -1754,18 +2124,20 @@ class BattleRoyaleGame {
     slot.life = life;
     slot.heavy = heavy;
     slot.trailAccum = 0;
+    slot.trailStep = 0;
 
     _pColor.setHex(color);
     const i = slot.idx;
     if (heavy) {
       this._projCoreInst.setMatrixAt(i, _pZeroMat);
-      this._projHeavyInst.setColorAt(i, _pColor);
+      this._projHeavyInst.setColorAt(i, _pColor.setHex(prof.coreColor));
       this._projRingInst.setColorAt(i, _pWhite);
     } else {
       this._projHeavyInst.setMatrixAt(i, _pZeroMat);
-      this._projCoreInst.setColorAt(i, _pColor);
-      this._projRingInst.setColorAt(i, _pColor);
+      this._projCoreInst.setColorAt(i, _pColor.setHex(prof.coreColor));
+      this._projRingInst.setColorAt(i, _pColor.setHex(color));
     }
+    _pColor.setHex(color);
     this._projHaloInst.setColorAt(i, _pColor);
     this._projGroundGlowInst.setColorAt(i, _pColor);
   }
@@ -1801,25 +2173,27 @@ class BattleRoyaleGame {
     if (f.cds.multi > 0) return;
     f.cds.multi = f.cfg.multiCd;
     f.recoil = 1.4;
-    const isDoom = f.id === 'doom';
+    const theme = this._getAttackTheme(f);
     const dir = this._getAimDirection(f, _aimVec);
+    this._triggerAttackAnim(f, 'multi');
     // 7-fireball batched fan volley in one GPU update!
     this._spawnProjectileBatch(f, 7, dir, 0.78, {
-      speed: isDoom ? 54 : 50,
-      damage: isDoom ? 19 : 18,
-      radius: isDoom ? 0.38 : 0.4,
-      splash: 3.2,
-      color: isDoom ? 0x27f584 : 0xc77dff,
+      speed: theme.isIron ? 60 : (theme.isDoom ? 54 : 50),
+      damage: theme.isIron ? 20 : (theme.isDoom ? 19 : 18),
+      radius: theme.isIron ? 0.38 : (theme.isDoom ? 0.38 : 0.4),
+      splash: theme.isIron ? 4.2 : 3.2,
+      color: theme.multiColor,
       life: 2.0,
-      heavy: false
+      heavy: theme.isIron
     });
-    _v1.set(f.x, f.y + 1.5, f.z);
-    this.effekseer.play(isDoom ? 'doom_multi' : 'empress_multi', f.x, f.y + 1.5, f.z, 1.2);
-    this.fx.burst(_v1, isDoom ? 0x27f584 : 0xc77dff, 14, 10, 0.32);
+    _v1.set(f.x + dir.x * 1.1, f.y + 1.5, f.z + dir.z * 1.1);
+    this.effekseer.play(`${theme.prefix}_multi`, _v1.x, _v1.y, _v1.z, 1.2, { dir, color: theme.multiColor });
+    this.fx.burst(_v1, theme.multiColor, 14, 10, 0.32);
     if (f.isPlayer) {
-      sound.releaseCharged(isDoom, 0.65);
+      sound.releaseCharged(theme.isDoom || theme.isIron, 0.65);
       this.screenShake = Math.max(this.screenShake, 0.24);
-      this.ui.showBanner(isDoom ? 'DOOM VOLLEY ×7!' : 'ASTRAL BARRAGE ×7!', 950);
+      this._fovPunch = Math.max(this._fovPunch || 0, 2.5);
+      this.ui.showBanner(theme.isDoom ? 'DOOM VOLLEY ×7!' : (theme.isIron ? 'MICRO-MISSILE SALVO ×7!' : 'ASTRAL BARRAGE ×7!'), 950);
     }
   }
 
@@ -1829,20 +2203,28 @@ class BattleRoyaleGame {
     f.cds.primary = f.cfg.primaryCd;
     f.recoil = 1;
     const dir = targetDir ? _aimVec.copy(targetDir).normalize() : this._getAimDirection(f, _aimVec);
-    const isDoom = f.id === 'doom';
+    const prof = getPlasmaProfile(f.id);
+    const theme = this._getAttackTheme(f);
+    if (f.isPlayer) f.yaw = Math.atan2(-dir.x, -dir.z);
+    this._triggerAttackAnim(f, 'primary');
 
     this._spawnProjectile(f, dir, {
-      speed: isDoom ? 74 : 70,
-      damage: isDoom ? 16 : 15,
-      radius: isDoom ? 0.34 : 0.36,
-      color: isDoom ? 0x27f584 : 0xc77dff,
-      life: 1.85
+      speed: prof.speed,
+      damage: theme.isIron ? 17.5 : (theme.isDoom ? 16.5 : 16),
+      radius: theme.isIron ? 0.34 : 0.38,
+      color: prof.color,
+      life: 1.95,
+      charId: f.id
     });
-    this.effekseer.play(isDoom ? 'doom_primary' : 'empress_primary', f.x, f.y + 1.5, f.z, 1.0);
+    _v1.set(f.x + dir.x * 1.15, f.y + 1.5, f.z + dir.z * 1.15);
+    if (prof.isBeam) {
+      this.fx.plasmaBeam(_v1, dir, 16, prof.color, 0.42, 0.18);
+    }
+    this.effekseer.play(prof.shootEfk, _v1.x, _v1.y, _v1.z, 1.0, { dir, color: prof.color });
     this.chars.playAnim(f.inst, 'Attack_Primary', { loop: false, fade: 0.06, speed: 1.35, force: true });
 
     if (f.isPlayer) {
-      isDoom ? sound.shootDoom() : sound.shootEmpress();
+      (theme.isDoom || theme.isIron) ? sound.shootDoom() : sound.shootEmpress();
       this.screenShake = Math.max(this.screenShake, 0.06);
     }
   }
@@ -1853,27 +2235,36 @@ class BattleRoyaleGame {
     f.cds.heavy = f.cfg.heavyCd;
     f.recoil = 1.6 + charge * 0.8;
     const dir = targetDir ? _aimVec.copy(targetDir).normalize() : this._getAimDirection(f, _aimVec);
-    const isDoom = f.id === 'doom';
+    const prof = getPlasmaProfile(f.id);
+    const theme = this._getAttackTheme(f);
     const isMax = charge >= 0.99;
+    if (f.isPlayer) f.yaw = Math.atan2(-dir.x, -dir.z);
+    this._triggerAttackAnim(f, prof.isBeam ? 'unibeam' : (f.id === 'magma_titan' ? 'slam' : 'heavy'));
 
+    const projColor = isMax ? 0xffffff : prof.color;
     this._spawnProjectile(f, dir, {
-      speed: (isDoom ? 42 : 36) * (1 + charge * 0.28),
-      damage: (isDoom ? 40 : 38) * (1 + charge * 1.15),
-      radius: (isDoom ? 0.68 : 0.78) * (1 + charge * 0.55),
-      splash: (isDoom ? 6.5 : 7.5) * (1 + charge * 0.6),
-      color: isMax ? 0xffffff : (isDoom ? 0x56ff9f : 0xffd166),
+      speed: prof.speed * 0.88 * (1 + charge * 0.28),
+      damage: (theme.isIron ? 46 : (theme.isDoom ? 40 : 38)) * (1 + charge * 1.15),
+      radius: (theme.isIron ? 0.72 : (theme.isDoom ? 0.68 : 0.78)) * (1 + charge * 0.55),
+      splash: (theme.isIron ? 7.2 : (theme.isDoom ? 6.8 : 7.5)) * (1 + charge * 0.6),
+      color: projColor,
       life: 2.5,
-      heavy: true
+      heavy: true,
+      charId: f.id
     });
 
-    _v1.set(f.x, f.y + 1.5, f.z);
-    this.effekseer.play(isDoom ? 'doom_heavy' : 'empress_heavy', f.x, f.y + 1.5, f.z, 1.0 + charge * 0.65);
+    _v1.set(f.x + dir.x * 1.15, f.y + 1.56, f.z + dir.z * 1.15);
+    if (prof.isBeam || charge >= 0.5) {
+      this.fx.plasmaBeam(_v1, dir, 24 + charge * 14, projColor, 0.95 + charge * 0.5, 0.42 + charge * 0.16);
+    }
+    this.effekseer.play(prof.heavyEfk, _v1.x, _v1.y, _v1.z, 1.0 + charge * 0.6, { dir, color: projColor });
     this.chars.playAnim(f.inst, 'Attack_Heavy', { loop: false, fade: 0.08, speed: 1.15, force: true });
-    this.fx.burst(_v1, isDoom ? 0x27f584 : 0xffd166, Math.round(10 + charge * 18), 7 + charge * 9, 0.35);
+    this.fx.burst(_v1, projColor, Math.round(10 + charge * 18), 7 + charge * 9, 0.35);
     if (f.isPlayer) {
-      charge > 0.15 ? sound.releaseCharged(isDoom, Math.max(0.55, charge)) : sound.heavy(isDoom);
+      charge > 0.15 ? sound.releaseCharged(theme.isDoom || theme.isIron, Math.max(0.55, charge)) : sound.heavy(theme.isDoom || theme.isIron);
       this.screenShake = Math.max(this.screenShake, 0.25 + charge * 0.28);
-      if (isMax) this.ui.showBanner(isDoom ? 'MAX GAUNTLET BLAST!' : 'MAX SOVEREIGN NOVA!', 1100);
+      this._fovPunch = Math.max(this._fovPunch || 0, 3.8 + charge * 3.0);
+      if (isMax) this.ui.showBanner(`MAX ${prof.label}!`, 1100);
     }
   }
 
@@ -1881,34 +2272,36 @@ class BattleRoyaleGame {
     if (this.dropTimer > 0) return;
     if (f.cds.ult > 0) return;
     f.cds.ult = f.cfg.ultCd;
-    const isDoom = f.id === 'doom';
+    const theme = this._getAttackTheme(f);
+    this._triggerAttackAnim(f, 'ult');
     _v1.set(f.x, f.y + 0.5, f.z);
-    const radius = isDoom ? 16 : 18;
-    const baseDmg = isDoom ? 62 : 58;
+    const radius = theme.isIron ? 17 : (theme.isDoom ? 16 : 18);
+    const baseDmg = theme.isIron ? 66 : (theme.isDoom ? 62 : 58);
 
-    this.fx.shockwave(_v1, isDoom ? 0x27f584 : 0xc77dff, radius, 0.7);
-    this.fx.shockwave(_v1, 0xffd166, radius * 0.72, 0.55);
+    this.fx.shockwave(_v1, theme.ultColor, radius, 0.7);
+    this.fx.shockwave(_v1, theme.isIron ? 0x38e8ff : 0xffd166, radius * 0.72, 0.55);
     _v2.set(f.x, f.y + 1.4, f.z);
-    this.effekseer.play(isDoom ? 'doom_ult' : 'empress_ult', f.x, f.y + 1.0, f.z, 1.6);
+    this.effekseer.play(`${theme.prefix}_ult`, f.x, f.y + 1.0, f.z, 1.6, { color: theme.ultColor });
     this.chars.playAnim(f.inst, 'Attack_Ult', { loop: false, fade: 0.08, speed: 1.05, force: true });
-    this.fx.burst(_v2, isDoom ? 0x27f584 : 0xc77dff, 36, 20, 0.7);
+    this.fx.burst(_v2, theme.ultColor, 36, 20, 0.7);
 
     // Batched 12-fireball radial multifire ring on Ultimate!
     _v3.set(0, 0, -1);
     this._spawnProjectileBatch(f, 12, _v3, Math.PI * 2, {
-      speed: isDoom ? 40 : 38,
-      damage: isDoom ? 24 : 22,
+      speed: theme.isIron ? 48 : (theme.isDoom ? 40 : 38),
+      damage: theme.isIron ? 26 : (theme.isDoom ? 24 : 22),
       radius: 0.48,
       splash: 4.5,
-      color: isDoom ? 0x27f584 : 0xc77dff,
+      color: theme.ultColor,
       life: 1.7,
       heavy: true
     });
 
     if (f.isPlayer) {
-      sound.ult(isDoom);
+      sound.ult(theme.isDoom || theme.isIron);
       this.screenShake = Math.max(this.screenShake, 0.65);
-      this.ui.showBanner(isDoom ? 'DOOMSDAY CATACLYSM!' : "EMPRESS REIGN'S DOMINION!", 1500);
+      this._fovPunch = Math.max(this._fovPunch || 0, 6.5);
+      this.ui.showBanner(theme.isDoom ? 'DOOMSDAY CATACLYSM!' : (theme.isIron ? 'HOUSE PARTY PROTOCOL!' : "EMPRESS REIGN'S DOMINION!"), 1500);
     }
 
     // Blast all dynamic Jolt rigid-body blocks outward!
@@ -1921,7 +2314,8 @@ class BattleRoyaleGame {
       if (dist <= radius) {
         const falloff = 1 - (dist / radius) * 0.4;
         const dmg = baseDmg * falloff * (f.powerTimer > 0 ? 1.35 : 1);
-        this._applyDamage(other, dmg, f, true);
+        const hd = dist > 0.1 ? { x: (other.x - f.x) / dist, y: 0.25, z: (other.z - f.z) / dist } : null;
+        this._applyDamage(other, dmg, f, true, false, hd, true);
         if (dist > 0.1) {
           other.vx += ((other.x - f.x) / dist) * 18;
           other.vz += ((other.z - f.z) / dist) * 18;
@@ -1940,7 +2334,7 @@ class BattleRoyaleGame {
     }
   }
 
-  _applyDamage(victim, amount, attacker, isCrit = false, fromStorm = false) {
+  _applyDamage(victim, amount, attacker, isCrit = false, fromStorm = false, hitDir = null, isHeavy = false) {
     if (!victim.alive) return;
     if (attacker && victim.teamOwner === attacker) return;
     if (attacker && attacker.teamOwner === victim) return;
@@ -1948,22 +2342,29 @@ class BattleRoyaleGame {
     // 1. Mirror Dimension / Invulnerability — immune to ALL attacks (including Void, Ult, Fireballs, Storm)!
     if ((victim.dimensionTimer || 0) > 0 || victim.invulnTimer > 0) return;
 
+    const atkColor = attacker?.cfg?.accent ?? 0xffd166;
     // 2. Doom's Null-Void Sanctuary: NO ONE can attack him inside!
     if (this.powers.isProtectedByVoid(victim)) {
       if (attacker && attacker.isPlayer) {
         this._spawnWorldDmgNum(victim.x, victim.y + 2.6, victim.z, 0, 'shield');
       }
+      this.effekseer.play('hit_block', victim.x, victim.y + 1.35, victim.z, 1.0, { dir: hitDir, color: 0x27f584 });
       return;
     }
 
     // 3. Doom's Infinite Shield: 100% absorption, shield stays MAX!
     if (victim.infShieldTimer > 0 && !fromStorm) {
       victim.shield = victim.maxShield;
-      this.fx.burst({ x: victim.x, y: victim.y + 1.4, z: victim.z }, 0x27f584, 5, 8, 0.2);
+      victim.hitKind = 'block'; victim.hitT = 0; victim.hitDur = 0.28;
+      this.effekseer.play('hit_block', victim.x, victim.y + 1.35, victim.z, 1.05, { dir: hitDir, color: victim.cfg.accent });
+      this.fx.burst({ x: victim.x, y: victim.y + 1.4, z: victim.z }, victim.cfg.accent, 6, 9, 0.22);
       return;
     }
 
     let dmg = amount;
+    if (!fromStorm && (victim.affectTimer || 0) > 0 && victim.affectType === 'phase') {
+      dmg *= 1.22; // Astral Stalker Phase-Rift vulnerability mark!
+    }
     if (victim.shieldTimer > 0 && !fromStorm) {
       dmg *= 0.35;
     }
@@ -1977,7 +2378,25 @@ class BattleRoyaleGame {
       remaining -= absorbed;
     }
     victim.hp = Math.max(0, victim.hp - remaining);
-    if (!fromStorm) victim.hitFlash = 0.18;
+    if (!fromStorm) {
+      victim.hitFlash = 0.18;
+      const heavyHit = isHeavy || isCrit || dmg >= 28;
+      const blocked = hitShield && remaining <= 0.01;
+      victim.hitKind = blocked ? 'block' : (heavyHit ? 'heavy' : 'light');
+      victim.hitT = 0;
+      victim.hitDur = blocked ? 0.28 : (heavyHit ? 0.46 : 0.24);
+      victim.hitStagger = Math.min(1, (victim.hitStagger || 0) + (heavyHit ? 0.95 : 0.50));
+      if (blocked) {
+        this.effekseer.play('hit_block', victim.x, victim.y + 1.35, victim.z, 0.95, { dir: hitDir, color: victim.cfg.accent });
+      } else if (heavyHit) {
+        this.effekseer.play('hit_heavy', victim.x, victim.y + 1.35, victim.z, 1.15, { dir: hitDir, color: atkColor });
+        if (hitDir) {
+          victim.vx += hitDir.x * 11;
+          victim.vz += hitDir.z * 11;
+          victim.vy = Math.max(victim.vy, 3.8);
+        }
+      }
+    }
 
     if (attacker && attacker !== victim) {
       attacker.damageDealt += dmg;
@@ -1991,6 +2410,9 @@ class BattleRoyaleGame {
     if (victim.isPlayer && !fromStorm) {
       this.ui.flashDamage();
       this.screenShake = Math.max(this.screenShake, Math.min(0.45, dmg * 0.01));
+    }
+    if (!fromStorm) {
+      victim.hitStagger = Math.min(1, (victim.hitStagger || 0) + 0.55);
     }
 
     if (victim.hp <= 0) {
@@ -2032,6 +2454,7 @@ class BattleRoyaleGame {
     if (victim.hpBarGroup) victim.hpBarGroup.visible = false;
 
     _v1.set(victim.x, 0, victim.z);
+    this.effekseer.play('ko_burst', victim.x, victim.y + 0.6, victim.z, 1.35, { color: victim.cfg.accent });
     this.fx.eliminationPillar(_v1, victim.cfg.accent);
     sound.explosion();
 
@@ -2101,18 +2524,30 @@ class BattleRoyaleGame {
         }
 
         const dir = this._getAimDirection(p, _aimVec);
+        const prof = getPlasmaProfile(p.id);
         this.chargeOrb.visible = true;
-        this.chargeOrb.position.set(p.x, p.y + 1.55, p.z).addScaledVector(dir, 1.45);
+        this.chargeOrb.position.set(p.x, p.y + 1.52, p.z).addScaledVector(dir, 1.38);
         const s = 0.45 + cs.level * (cs.type === 'heavy' ? 1.45 : 1.05);
         const pulse = cs.level >= 0.99 ? 1 + Math.sin(this.elapsed * 28) * 0.14 : 1;
         this.chargeOrb.scale.setScalar(s * pulse);
-        this.chargeOrbRing.rotation.x += dt * (4 + cs.level * 14);
-        this.chargeOrbRing.rotation.y += dt * (3 + cs.level * 10);
-        const col = cs.level >= 0.99 ? 0xffd166 : p.cfg.accent;
-        this.chargeCoreMat.color.setHex(col);
+        this.chargeOrbRing.rotation.x += dt * (5 + cs.level * 15);
+        this.chargeOrbRing.rotation.y += dt * (3.5 + cs.level * 11);
+        if (this.chargeOrbRing2) {
+          this.chargeOrbRing2.rotation.y -= dt * (6 + cs.level * 14);
+          this.chargeOrbRing2.rotation.z += dt * (4 + cs.level * 9);
+        }
+        const col = cs.level >= 0.99 ? 0xffd166 : prof.color;
+        this.chargeCoreMat.color.setHex(prof.coreColor);
         this.chargeHaloMat.color.setHex(col);
         this.chargeLight.color.setHex(col);
         this.chargeLight.intensity = 6 + cs.level * 22;
+
+        // Stage 1 Effekseer Charge Vortex pulse
+        this._chargeEfkAccum = (this._chargeEfkAccum || 0) + dt;
+        if (this._chargeEfkAccum >= 0.24) {
+          this._chargeEfkAccum = 0;
+          this.effekseer.play(prof.chargeEfk, this.chargeOrb.position.x, this.chargeOrb.position.y, this.chargeOrb.position.z, 0.55 + cs.level * 0.55, { dir, color: col });
+        }
 
         if (Math.random() < 0.25 + cs.level * 0.35) {
           this.fx.burst(this.chargeOrb.position, col, 1, 2.8, 0.16);
@@ -2144,8 +2579,9 @@ class BattleRoyaleGame {
       _v3.normalize();
       const flyBoost = p.flyTimer > 0 ? 1.25 : 1.0;
       const dimBoost = (p.dimensionTimer || 0) > 0 ? 1.3 : 1.0;
-      p.moveX = _v3.x * p.cfg.moveSpeed * speedMult * flyBoost * dimBoost;
-      p.moveZ = _v3.z * p.cfg.moveSpeed * speedMult * flyBoost * dimBoost;
+      const affectSlow = this._getAffectSpeedMult(p);
+      p.moveX = _v3.x * p.cfg.moveSpeed * speedMult * flyBoost * dimBoost * affectSlow;
+      p.moveZ = _v3.z * p.cfg.moveSpeed * speedMult * flyBoost * dimBoost * affectSlow;
     }
 
     p.yaw = this.camYaw;
@@ -2309,8 +2745,8 @@ class BattleRoyaleGame {
           this._tryDash(f, _v3);
         }
 
-        // Signature Superpowers for BOTH AI Empress Reign AND AI Doctor Doom!
-        if (!f.isClone && (f.id === 'empress' || f.id === 'doom') && dist < 44) {
+        // Signature Superpowers for ALL 9 fighters (Champions + all 6 Hybrid Creatures!)
+        if (!f.isClone && dist < 44) {
           const sigList = SIGNATURE_POWERS[f.id] || [];
           for (let s = 0; s < sigList.length; s++) {
             const def = sigList[s];
@@ -2329,6 +2765,17 @@ class BattleRoyaleGame {
               else if (def.id === 'clone' && Math.random() < diff.sigChance * 1.1) trigger = true;
               else if (def.id === 'fireballs' && dist < 38 && Math.random() < diff.sigChance * 1.7) trigger = true;
               else if (def.id === 'swap' && dist > 18 && Math.random() < diff.sigChance * 0.9) trigger = true;
+            } else if (f.id === 'iron_man') {
+              if (def.id === 'unibeam' && dist < 40 && Math.random() < diff.sigChance * 1.8) trigger = true;
+              else if (def.id === 'fly' && f.flyTimer <= 0 && dist > 11 && Math.random() < diff.sigChance * 1.2) trigger = true;
+              else if (def.id === 'missiles' && dist < 36 && Math.random() < diff.sigChance * 1.7) trigger = true;
+              else if (def.id === 'overdrive' && (needRetreat || f.shield < f.maxShield * 0.5) && Math.random() < diff.sigChance * 1.8) trigger = true;
+              else if (def.id === 'nanoshield' && needRetreat && Math.random() < diff.sigChance * 2.2) trigger = true;
+            } else {
+              // Hybrid AI signature usage
+              if ((def.id === 'ward' || def.id === 'aegis' || def.id === 'armor') && needRetreat && Math.random() < diff.sigChance * 2.1) trigger = true;
+              else if ((def.id === 'slam' || def.id === 'erupt' || def.id === 'quake' || def.id === 'coil' || def.id === 'roar' || def.id === 'frost' || def.id === 'flare' || def.id === 'rune') && dist < 14 && Math.random() < diff.sigChance * 2.2) trigger = true;
+              else if (Math.random() < diff.sigChance * 1.2) trigger = true;
             }
 
             if (trigger) {
@@ -2545,6 +2992,7 @@ class BattleRoyaleGame {
 
       f.inst.root.position.set(f.x, f.y, f.z);
       f.inst.root.rotation.y = f.yaw;
+      this._updateFighterAffect(f, dt);
 
       // Frustum-cull off-screen enemies AND completely hide opponents inside Mirror Dimension!
       _cullSphere.center.set(f.x, f.y + 1.3, f.z);
@@ -2638,14 +3086,145 @@ class BattleRoyaleGame {
         }
         if (f.inst.animate) f.inst.animate(this.elapsed, i * 1.15);
 
-        f.inst.model.position.y = (f.inst.baseY || 0) + strideBob;
-        f.inst.model.rotation.x = -f.tiltX;
-        f.inst.model.rotation.z = f.tiltZ;
-        f.inst.model.rotation.y = f.hipSway;
+        // Kinetic multi-phase combat animation offsets (stronger on non-rigged Sculta models!)
+        let atkPitch = 0, atkYaw = 0, atkRoll = 0, atkZ = 0, atkY = 0, atkScaleXZ = 0, atkScaleY = 0;
+        const animScale = hasRiggedClips ? 0.35 : 1.0;
+        if (f.atkKind) {
+          f.atkT = (f.atkT || 0) + dt;
+          const p = Math.min(1, f.atkT / Math.max(0.05, f.atkDur || 0.28));
+          if (p >= 1) {
+            f.atkKind = '';
+          } else {
+            const pulse = Math.sin(p * Math.PI);
+            if (f.atkKind === 'primary') {
+              const snap = p < 0.25 ? (1 - Math.pow(1 - p / 0.25, 3)) : Math.pow(1 - (p - 0.25) / 0.75, 1.8);
+              atkPitch = 0.16 * snap * animScale;
+              atkYaw = (f.atkSide || 1) * 0.28 * snap * animScale;
+              atkZ = -0.22 * snap * animScale;
+            } else if (f.atkKind === 'heavy' || f.atkKind === 'unibeam') {
+              if (p < 0.22) {
+                const c = Math.sin((p / 0.22) * Math.PI * 0.5);
+                atkPitch = -0.24 * c * animScale;
+                atkZ = 0.16 * c * animScale;
+                atkScaleY = -0.07 * c * animScale;
+                atkScaleXZ = 0.05 * c * animScale;
+              } else {
+                const b = Math.sin(((p - 0.22) / 0.78) * Math.PI);
+                atkPitch = (f.atkKind === 'unibeam' ? 0.32 : 0.28) * b * animScale;
+                atkZ = -0.40 * b * animScale;
+                atkScaleXZ = 0.08 * b * animScale;
+                atkScaleY = 0.06 * b * animScale;
+              }
+            } else if (f.atkKind === 'slam') {
+              if (p < 0.36) {
+                const l = Math.sin((p / 0.36) * Math.PI * 0.5);
+                atkY = 0.62 * l * animScale;
+                atkPitch = -0.28 * l * animScale;
+                atkScaleXZ = 0.08 * l * animScale;
+              } else {
+                const d = Math.sin(((p - 0.36) / 0.64) * Math.PI);
+                atkY = -0.10 * d * animScale;
+                atkPitch = 0.42 * d * animScale;
+                atkZ = -0.34 * d * animScale;
+                atkScaleXZ = 0.14 * d * animScale;
+              }
+            } else if (f.atkKind === 'slash') {
+              const sw = pulse;
+              atkYaw = (f.atkSide || 1) * (0.65 - p * 1.30) * sw * animScale;
+              atkZ = -0.36 * sw * animScale;
+              atkPitch = 0.24 * sw * animScale;
+              atkRoll = (f.atkSide || 1) * 0.20 * sw * animScale;
+            } else if (f.atkKind === 'pounce') {
+              if (p < 0.22) {
+                const c = Math.sin((p / 0.22) * Math.PI * 0.5);
+                atkPitch = -0.18 * c * animScale;
+                atkZ = 0.20 * c * animScale;
+                atkY = -0.08 * c * animScale;
+              } else {
+                const lg = Math.sin(((p - 0.22) / 0.78) * Math.PI);
+                atkPitch = 0.36 * lg * animScale;
+                atkZ = -0.52 * lg * animScale;
+                atkY = 0.28 * lg * animScale;
+              }
+            } else if (f.atkKind === 'multi') {
+              atkYaw = Math.sin(p * Math.PI * 2) * 0.38 * animScale;
+              atkY = pulse * 0.14 * animScale;
+              atkPitch = 0.12 * pulse * animScale;
+            } else if (f.atkKind === 'ult') {
+              atkY = pulse * 0.68 * animScale;
+              atkPitch = -0.26 * pulse * animScale;
+              atkScaleXZ = 0.12 * pulse * animScale;
+              atkScaleY = 0.12 * pulse * animScale;
+            } else {
+              atkY = pulse * 0.22 * animScale;
+              atkScaleXZ = 0.05 * pulse * animScale;
+            }
+          }
+        }
+        // Layered directional hit reaction (block brace / light flinch / heavy stagger!)
+        f.hitStagger = Math.max(0, (f.hitStagger || 0) - dt * 4.5);
+        if (f.hitKind) {
+          f.hitT = (f.hitT || 0) + dt;
+          const hp = Math.min(1, f.hitT / Math.max(0.05, f.hitDur || 0.26));
+          if (hp >= 1) {
+            f.hitKind = '';
+          } else {
+            const hsnap = hp < 0.18 ? (1 - Math.pow(1 - hp / 0.18, 3)) : Math.pow(1 - (hp - 0.18) / 0.82, 1.8);
+            if (f.hitKind === 'block') {
+              atkPitch -= 0.14 * hsnap * animScale;
+              atkZ += 0.12 * hsnap * animScale;
+              atkScaleXZ += 0.06 * hsnap * animScale;
+            } else if (f.hitKind === 'heavy') {
+              atkPitch -= 0.42 * hsnap * animScale;
+              atkRoll += Math.sin(this.elapsed * 42) * 0.22 * hsnap * animScale;
+              atkZ += 0.34 * hsnap * animScale;
+              atkScaleY -= 0.12 * hsnap * animScale;
+              atkScaleXZ += 0.10 * hsnap * animScale;
+            } else {
+              atkPitch -= 0.22 * hsnap * animScale;
+              atkRoll += Math.sin(this.elapsed * 34) * 0.12 * hsnap * animScale;
+              atkZ += 0.16 * hsnap * animScale;
+              atkScaleY -= 0.06 * hsnap * animScale;
+            }
+          }
+        } else if (f.hitStagger > 0.01) {
+          atkPitch -= f.hitStagger * 0.22 * animScale;
+          atkRoll += Math.sin(this.elapsed * 38) * f.hitStagger * 0.12 * animScale;
+        }
+        // Charge-up coil squash while player holds LMB/RMB charge
+        const isCharging = f.isPlayer && Boolean(this.chargeType);
+        f.chargeCoil = THREE.MathUtils.lerp(f.chargeCoil || 0, isCharging ? 1 : 0, Math.min(1, dt * 10));
+        if (f.chargeCoil > 0.01) {
+          atkPitch -= f.chargeCoil * 0.12 * animScale;
+          atkScaleY -= f.chargeCoil * 0.06 * animScale;
+          atkScaleXZ += f.chargeCoil * 0.05 * animScale;
+        }
 
-        // Subtle landing / footplant squash-and-stretch preserving template scale
-        const sy = 1 - f.landSquash;
-        const sxz = 1 + f.landSquash * 0.5;
+        // Iron Man glowing thruster jet cones (Flight, Dash, Sky-Drop, or Ult!)
+        if (f.inst.thrusterNodes || f.inst.thrusters) {
+          const thrOn = f.flyTimer > 0 || f.dashTimer > 0 || f.skyDropping || (f.atkKind === 'ult' && (f.atkT || 0) < (f.atkDur || 0.85) * 0.7);
+          const flick = 0.82 + Math.sin(this.elapsed * 52 + i) * 0.22 + (f.dashTimer > 0 ? 0.55 : 0);
+          if (f.inst.thrusterNodes) {
+            for (let t = 0; t < f.inst.thrusterNodes.length; t++) {
+              const tn = f.inst.thrusterNodes[t];
+              tn.visible = thrOn;
+              if (thrOn) tn.scale.set(1, flick, 1);
+            }
+          } else {
+            f.inst.thrusters.visible = thrOn;
+            if (thrOn) f.inst.thrusters.scale.set(1, flick, 1);
+          }
+        }
+
+        f.inst.model.position.y = (f.inst.baseY || 0) + strideBob + atkY;
+        f.inst.model.position.z = atkZ;
+        f.inst.model.rotation.x = -f.tiltX - atkPitch;
+        f.inst.model.rotation.z = f.tiltZ + atkRoll;
+        f.inst.model.rotation.y = f.hipSway + atkYaw;
+
+        // Subtle landing / footplant / attack squash-and-stretch preserving template scale
+        const sy = 1 - f.landSquash + atkScaleY;
+        const sxz = 1 + f.landSquash * 0.5 + atkScaleXZ;
         f.inst.model.scale.set(f.baseScale.x * sxz, f.baseScale.y * sy, f.baseScale.z * sxz);
       }
 
@@ -2755,13 +3334,18 @@ class BattleRoyaleGame {
         bestLightProj = p;
       }
 
-      // 3. Torn Trail: skip spawning off-screen trail particles!
+      // 3. Stage 3 Trail: Torn plasma wake + throttled character-diverse Effekseer trail!
       if (inView) {
         p.trailAccum += dt;
-        const trailInterval = p.heavy ? 0.02 : 0.036;
+        const trailInterval = p.heavy ? 0.02 : 0.034;
         if (p.trailAccum >= trailInterval) {
           p.trailAccum = 0;
+          p.trailStep = (p.trailStep || 0) + 1;
           this.fx.tornTrail(p.pos, p.dir, p.color, p.radius, p.heavy ? 2 : 1);
+          if ((p.trailStep % (p.heavy ? 3 : 5)) === 0) {
+            const prof = getPlasmaProfile(p.charId);
+            this.effekseer.play(prof.trailEfk, p.pos.x, p.pos.y, p.pos.z, p.heavy ? 0.72 : 0.45, { dir: p.dir, color: p.color });
+          }
         }
       }
 
@@ -2798,7 +3382,8 @@ class BattleRoyaleGame {
           if (dx * dx + dz * dz < hitR2 && Math.abs(dy) < hitY) {
             remove = true;
             detonated = true;
-            this._applyDamage(f, p.damage, p.owner, p.heavy);
+            this._applyDamage(f, p.damage, p.owner, p.heavy, false, { x: p.dir.x, y: p.dir.y, z: p.dir.z }, p.heavy);
+            this._applyPlasmaAffect(f, getPlasmaProfile(p.charId), p.owner, p.pos);
             this._detonateProjectile(p);
             break;
           }
@@ -2881,10 +3466,10 @@ class BattleRoyaleGame {
       p.culled = false;
       matrixDirty = true;
 
-      // Write instanced transforms for core, halo, spinning ring, and floor light glow
-      _pEuler.set(p.rx, p.ry, p.rz);
-      _pQuat.setFromEuler(_pEuler);
-      _pScale.setScalar(p.radius);
+      // Orient directional 3D Plasma Bolt / Singularity / Beam Lance along flight vector p.dir!
+      _pQuat.setFromUnitVectors(_zFwd, p.dir);
+      const bs = p.boltScale || [1, 1, 1.8];
+      _pScale.set(p.radius * bs[0], p.radius * bs[1], p.radius * bs[2]);
       _pMat.compose(p.pos, _pQuat, _pScale);
       if (p.heavy) {
         this._projHeavyInst.setMatrixAt(i, _pMat);
@@ -2895,7 +3480,9 @@ class BattleRoyaleGame {
       this._projHaloInst.setMatrixAt(i, _pMat);
 
       _pEuler.set(p.rrx, p.ry * 0.5, p.rrz);
-      _pQuat.setFromEuler(_pEuler);
+      _pSpinQuat.setFromEuler(_pEuler);
+      _pQuat.multiply(_pSpinQuat);
+      _pScale.setScalar(p.radius * (p.ringScale || 1.2));
       _pMat.compose(p.pos, _pQuat, _pScale);
       this._projRingInst.setMatrixAt(i, _pMat);
 
@@ -2921,32 +3508,30 @@ class BattleRoyaleGame {
   }
 
   _detonateProjectile(p) {
-    // Only emit heavy visual bursts/flashes if detonation is inside camera frustum
+    const prof = getPlasmaProfile(p.charId);
+    // Stage 5 Blast: character-diverse Effekseer impact explosion + 3D expanding flash sphere + floor crater!
     _cullSphere.center.copy(p.pos);
     _cullSphere.radius = Math.max(4, p.splash + 2);
     if (_frustum.intersectsSphere(_cullSphere)) {
-      this.effekseer.play('hit_flash', p.pos.x, p.pos.y, p.pos.z, p.heavy ? 1.5 : 0.85);
-      // 4. White Flash First!
-      this.fx.whiteFlash(p.pos, p.heavy ? 3.8 : 1.9, p.color, p.heavy ? 0.14 : 0.08);
-      // 5. Burst All Ways (tuned count prevents frame spike during multi-blast impacts)
+      this.effekseer.play(p.heavy || p.splash > 0 ? prof.blastEfk : 'hit_flash', p.pos.x, p.pos.y, p.pos.z, p.heavy ? 1.45 : 0.85, { color: p.color });
+      this.fx.whiteFlash(p.pos, p.heavy ? 3.8 : 1.9, p.color, p.heavy ? 0.16 : 0.09);
       this.fx.burstAllWays(p.pos, p.color, p.heavy ? 20 : 11, p.heavy ? 18 : 11, p.heavy ? 0.48 : 0.32);
-      // 6. Break the floor (cracked scorch crater + erupting stone chunks)
       if (p.heavy || p.splash > 0 || p.pos.y < 0.6) {
         const craterSize = Math.max(3.8, (p.splash || 4.2) * 1.15);
         this.fx.breakFloor(p.pos.x, p.pos.z, craterSize, p.heavy ? 8 : 4);
       }
     }
-    // Real Jolt Physics impulse on dynamic citadel rubble blocks!
     if (p.heavy || p.splash > 0) {
       const blastR = Math.max(6.5, (p.splash || 5) * 1.6);
       this.physics.applyExplosionImpulse(p.pos.x, p.pos.y, p.pos.z, blastR, p.heavy ? 640 : 280, 0.55);
     }
     if (p.splash > 0) {
-      this._splashDamage(p);
+      this._splashDamage(p, prof);
     }
   }
 
-  _splashDamage(p) {
+  _splashDamage(p, prof = null) {
+    const pf = prof || getPlasmaProfile(p.charId);
     this.fx.shockwave(p.pos, p.color, p.splash, 0.42);
     sound.explosion();
     for (let i = 0; i < this.fighters.length; i++) {
@@ -2954,7 +3539,13 @@ class BattleRoyaleGame {
       if (!f.alive || f === p.owner) continue;
       const d = Math.hypot(f.x - p.pos.x, f.z - p.pos.z);
       if (d <= p.splash) {
-        this._applyDamage(f, p.damage * 0.55 * (1 - d / p.splash), p.owner, false);
+        const sd = Math.max(0.1, d);
+        this._applyDamage(f, p.damage * 0.55 * (1 - d / p.splash), p.owner, false, false, { x: (f.x - p.pos.x) / sd, y: 0.2, z: (f.z - p.pos.z) / sd }, p.heavy);
+        this._applyPlasmaAffect(f, pf, p.owner, p.pos);
+        if (pf.archetype === 'spatial') {
+          f.vx -= ((f.x - p.pos.x) / sd) * 12;
+          f.vz -= ((f.z - p.pos.z) / sd) * 12;
+        }
       }
     }
     for (let i = 0; i < this.powers.golems.length; i++) {
@@ -2975,6 +3566,81 @@ class BattleRoyaleGame {
       if (d <= p.splash) {
         this._hitPracticeTarget(t, p.damage * 0.55 * (1 - d / p.splash), false);
       }
+    }
+  }
+
+  _getAffectSpeedMult(f) {
+    if (!f || (f.affectTimer || 0) <= 0) return 1.0;
+    if (f.affectType === 'cryo') return 0.66;
+    if (f.affectType === 'siege') return 0.72;
+    if (f.affectType === 'lightning') return 0.78;
+    if (f.affectType === 'spatial') return 0.84;
+    return 1.0;
+  }
+
+  // Stage 4 Affect: On-hit elemental status + Effekseer aura + Chain Lightning / Spatial Warp / DoTs!
+  _applyPlasmaAffect(victim, prof, attacker, hitPos) {
+    if (!victim || !victim.alive || (victim.dimensionTimer || 0) > 0 || (victim.infShieldTimer || 0) > 0) return;
+    victim.affectType = prof.archetype;
+    victim.affectColor = prof.color;
+    victim.affectEfk = prof.affectEfk;
+    victim.affectTimer = prof.affectDur || 2.0;
+    victim.affectTick = 0;
+    victim.affectAttacker = attacker;
+    victim.affectOriginX = hitPos.x;
+    victim.affectOriginZ = hitPos.z;
+
+    // Empress Reign Lightning Plasma Chain-Arc jump to nearby enemy within 6.2m!
+    if (prof.archetype === 'lightning' && attacker) {
+      for (let i = 0; i < this.fighters.length; i++) {
+        const o = this.fighters[i];
+        if (!o.alive || o === victim || o === attacker || o.teamOwner === attacker || (o.dimensionTimer || 0) > 0) continue;
+        const d = Math.hypot(o.x - victim.x, o.z - victim.z);
+        if (d <= 6.2 && d > 0.2) {
+          _v1.set(victim.x, victim.y + 1.35, victim.z);
+          _v2.set(o.x - victim.x, (o.y + 1.35) - (victim.y + 1.35), o.z - victim.z).normalize();
+          this.fx.plasmaBeam(_v1, _v2, d, prof.color, 0.35, 0.2);
+          this.effekseer.play(prof.affectEfk, o.x, o.y + 1.35, o.z, 0.75, { color: prof.color });
+          this._applyDamage(o, 7.5, attacker, false, false, _v2, false);
+          break;
+        }
+      }
+    }
+  }
+
+  _updateFighterAffect(f, dt) {
+    if (!f.affectTimer || f.affectTimer <= 0) return;
+    if (!f.alive || (f.dimensionTimer || 0) > 0) {
+      f.affectTimer = 0;
+      return;
+    }
+    f.affectTimer = Math.max(0, f.affectTimer - dt);
+
+    // Doctor Doom Spatial Rift Gravity Warp inward pull + shield destabilization
+    if (f.affectType === 'spatial') {
+      const dx = (f.affectOriginX || f.x) - f.x;
+      const dz = (f.affectOriginZ || f.z) - f.z;
+      const pd = Math.hypot(dx, dz);
+      if (pd > 0.3 && pd < 8.5) {
+        f.vx += (dx / pd) * 9.5 * dt;
+        f.vz += (dz / pd) * 9.5 * dt;
+      }
+      if (f.shield > 0) f.shield = Math.max(0, f.shield - 4.5 * dt);
+    }
+
+    f.affectTick = (f.affectTick || 0) + dt;
+    if (f.affectTick >= 0.48) {
+      f.affectTick = 0;
+      this.effekseer.play(f.affectEfk || 'plasma_affect_pulse', f.x, f.y + 1.25, f.z, 0.72, { color: f.affectColor || 0x27f584 });
+      if (f.affectType === 'plasma_beam') this._applyDamage(f, 3.6, f.affectAttacker, false, true);
+      else if (f.affectType === 'venom') this._applyDamage(f, 3.4, f.affectAttacker, false, true);
+      else if (f.affectType === 'magma') this._applyDamage(f, 4.0, f.affectAttacker, false, true);
+      else if (f.affectType === 'lightning') this._applyDamage(f, 2.8, f.affectAttacker, false, true);
+    }
+
+    if (f.affectTimer <= 0 && f.affectType === 'rune') {
+      this.effekseer.play('slam_burst', f.x, f.y + 1.2, f.z, 0.85, { color: f.affectColor || 0xf43f5e });
+      this._applyDamage(f, 9.5, f.affectAttacker, false, false);
     }
   }
 
@@ -3025,9 +3691,21 @@ class BattleRoyaleGame {
     }
 
     this.camera.position.copy(_camDesired);
-    _camFwd.set(-Math.sin(this.camYaw), -sinP * 0.45, -Math.cos(this.camYaw));
-    _camLook.copy(_camTarget).addScaledVector(_camFwd, 12).addScaledVector(_camRight, 0.75);
+    _camFwd.set(-Math.sin(this.camYaw), -sinP * 0.72 + 0.07, -Math.cos(this.camYaw)).normalize();
+    _camLook.copy(_camTarget).addScaledVector(_camFwd, 18).addScaledVector(_camRight, 0.75);
     this.camera.lookAt(_camLook);
+
+    // Dynamic camera FOV punch (Dash, Flight, Unibeam/Heavy/Ult, Charge focus pull!)
+    this._fovPunch = Math.max(0, (this._fovPunch || 0) - dt * 16);
+    let targetFov = 70 + this._fovPunch;
+    if (this.player.dashTimer > 0) targetFov += 6;
+    if (this.player.flyTimer > 0) targetFov += 4;
+    if (this.chargeType) targetFov -= 4;
+    const fovDiff = targetFov - this.camera.fov;
+    if (Math.abs(fovDiff) > 0.02) {
+      this.camera.fov += fovDiff * Math.min(1, dt * 10);
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   _loop() {

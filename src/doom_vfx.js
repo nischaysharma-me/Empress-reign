@@ -720,6 +720,778 @@ const DOOM_RECIPES = {
         }
       };
     }
+  },
+
+  // ==================== IRON MAN (MARK LXXXV) ====================
+
+  iron_primary: {
+    duration: 0.34,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 36 : 64;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < pCount * 0.6) {
+          // Tight forward cyan-white repulsor muzzle sparks along -Z
+          const spread = 0.45;
+          const spd = 6.5 + Math.random() * 8.5;
+          return {
+            vx: (Math.random() - 0.5) * spd * spread,
+            vy: (Math.random() - 0.5) * spd * spread,
+            vz: -spd,
+            size: 0.55 + Math.random() * 0.55,
+            mode: 0
+          };
+        }
+        const a = Math.random() * Math.PI * 2;
+        return {
+          vx: Math.cos(a) * 1.8, vy: 0.1, vz: Math.sin(a) * 1.8,
+          phase: a / (Math.PI * 2), size: 0.48, mode: 3
+        };
+      });
+      const mat = makeMaterial(0xe0fbff, 0x38e8ff, 0.34, scale, 2.2);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      // Perpendicular Mach shock-ring facing downrange (-Z)
+      const ringGeo = new THREE.TorusGeometry(0.55 * scale, 0.045 * scale, 8, 24);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x38e8ff, transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.z = -0.35 * scale;
+      group.add(ring);
+
+      const coreGeo = new THREE.SphereGeometry(0.28 * scale, 10, 8);
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const core = new THREE.Mesh(coreGeo, coreMat);
+      core.position.z = -0.25 * scale;
+      group.add(core);
+
+      return {
+        mats: [mat, ringMat, coreMat],
+        geos: [geo, ringGeo, coreGeo],
+        update(p) {
+          const ease = 1 - Math.pow(1 - p, 3);
+          ring.scale.setScalar(0.45 + ease * 1.8);
+          ring.position.z = -(0.35 + ease * 1.45) * scale;
+          ringMat.opacity = (1 - p) * 0.92;
+          core.scale.setScalar(Math.max(0.05, 1 - p * 1.6));
+          coreMat.opacity = Math.max(0, 1 - p * 1.7);
+        }
+      };
+    }
+  },
+
+  iron_unibeam: {
+    duration: 0.72,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 100 : 180;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < pCount * 0.6) {
+          // Spiraling cyan energy sheath around the beam
+          const z = -Math.random() * 16.0;
+          return {
+            pz: z * scale,
+            vx: 0.65 + Math.random() * 1.15, vy: 0.8, vz: 0,
+            phase: i / pCount, size: 0.88 + Math.random() * 0.65,
+            spin: (i % 2 === 0 ? 1 : -1) * 4.5, mode: 1
+          };
+        }
+        const [vx, vy, vz] = randDir(4.5, 13.0);
+        return { vx, vy, vz: -Math.abs(vz) * 1.1, size: 0.82, mode: 0 };
+      });
+      const mat = makeMaterial(0xffffff, 0x38e8ff, 0.72, scale, 2.4);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const len = 18.0 * scale;
+      // Blazing white core laser cylinder pointing along -Z
+      const coreGeo = new THREE.CylinderGeometry(0.18 * scale, 0.28 * scale, len, 12, 1, true);
+      coreGeo.rotateX(Math.PI / 2);
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: 0.96,
+        side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const core = new THREE.Mesh(coreGeo, coreMat);
+      core.position.z = -len * 0.5;
+      group.add(core);
+
+      // Outer translucent cyan plasma sheath
+      const sheathGeo = new THREE.CylinderGeometry(0.48 * scale, 0.72 * scale, len, 14, 1, true);
+      sheathGeo.rotateX(Math.PI / 2);
+      const sheathMat = new THREE.MeshBasicMaterial({
+        color: 0x38e8ff, transparent: true, opacity: 0.58,
+        side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const sheath = new THREE.Mesh(sheathGeo, sheathMat);
+      sheath.position.z = -len * 0.5;
+      group.add(sheath);
+
+      // 3 expanding gold-cyan Mach shock rings spaced downrange
+      const ringGeo = new THREE.TorusGeometry(0.85 * scale, 0.065 * scale, 8, 28);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xffc83d, transparent: true, opacity: 0.9,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const rings = [];
+      for (let r = 0; r < 3; r++) {
+        const rm = new THREE.Mesh(ringGeo, ringMat);
+        rm.position.z = -(1.2 + r * 3.8) * scale;
+        group.add(rm);
+        rings.push(rm);
+      }
+
+      return {
+        mats: [mat, coreMat, sheathMat, ringMat],
+        geos: [geo, coreGeo, sheathGeo, ringGeo],
+        update(p) {
+          const beamW = p < 0.16 ? (0.4 + (p / 0.16) * 0.95) : Math.max(0.05, 1.35 * (1 - (p - 0.16) / 0.84));
+          core.scale.set(beamW, beamW, 1);
+          sheath.scale.set(beamW * 1.15, beamW * 1.15, 1);
+          coreMat.opacity = Math.max(0, 1 - Math.pow(p, 1.6));
+          sheathMat.opacity = Math.max(0, (1 - p) * 0.62);
+          ringMat.opacity = Math.max(0, (1 - p) * 0.92);
+          for (let r = 0; r < rings.length; r++) {
+            const rp = Math.min(1, p * 1.25);
+            rings[r].scale.setScalar(0.5 + rp * (1.8 + r * 0.45));
+            rings[r].position.z = -(1.0 + r * 3.5 + rp * 5.0) * scale;
+          }
+        }
+      };
+    }
+  },
+
+  iron_heavy: {
+    duration: 0.72,
+    build(group, scale) {
+      return DOOM_RECIPES.iron_unibeam.build(group, scale * 0.88);
+    }
+  },
+
+  iron_missiles: {
+    duration: 0.64,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 68 : 130;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < pCount * 0.72) {
+          const fan = ((i / pCount) - 0.5) * Math.PI * 0.95;
+          const spd = 7.0 + Math.random() * 8.0;
+          return {
+            vx: Math.sin(fan) * spd, vy: (Math.random() - 0.25) * 4.5, vz: -Math.cos(fan) * spd,
+            size: 0.78 + Math.random() * 0.68, mode: 0
+          };
+        }
+        return {
+          vx: 2.2 + Math.random() * 0.9, vy: 1.5, vz: 0,
+          phase: i / pCount, size: 0.85, mode: 3
+        };
+      });
+      const mat = makeMaterial(0xffe066, 0xff3b30, 0.64, scale, 2.05);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+      return { mats: [mat], geos: [geo] };
+    }
+  },
+
+  iron_multi: {
+    duration: 0.64,
+    build(group, scale) {
+      return DOOM_RECIPES.iron_missiles.build(group, scale);
+    }
+  },
+
+  iron_ult: {
+    duration: 1.4,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 140 : 260;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < pCount * 0.48) {
+          return {
+            py: -0.5,
+            vx: 1.5 + Math.random() * 3.0, vy: 7.0 + Math.random() * 6.5, vz: 0,
+            phase: i / pCount, size: 1.0 + Math.random() * 0.85,
+            spin: (i % 2 === 0 ? 1 : -1) * 2.4, mode: 1
+          };
+        }
+        if (i < pCount * 0.78) {
+          const [vx, vy, vz] = randDir(7.5, 16.5);
+          return { vx, vy: Math.abs(vy) * 0.7, vz, size: 0.95 + Math.random() * 0.75, mode: 0 };
+        }
+        return {
+          py: -0.4,
+          vx: 8.5 + Math.random() * 1.5, vy: 0, vz: 0,
+          phase: i / pCount, size: 1.15, mode: 3
+        };
+      });
+      const mat = makeMaterial(0x38e8ff, 0xffc83d, 1.4, scale, 2.25);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const colGeo = new THREE.CylinderGeometry(0.55 * scale, 2.2 * scale, 16 * scale, 16, 1, true);
+      const colMat = new THREE.MeshBasicMaterial({
+        color: 0x38e8ff, transparent: true, opacity: 0.5,
+        side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const col = new THREE.Mesh(colGeo, colMat);
+      col.position.y = 7.0 * scale;
+      group.add(col);
+
+      const ringGeo = new THREE.TorusGeometry(2.5 * scale, 0.11 * scale, 8, 40);
+      const ringMat1 = new THREE.MeshBasicMaterial({
+        color: 0xffc83d, transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const ringMat2 = new THREE.MeshBasicMaterial({
+        color: 0xff3b30, transparent: true, opacity: 0.88,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const r1 = new THREE.Mesh(ringGeo, ringMat1); r1.rotation.x = Math.PI / 2;
+      const r2 = new THREE.Mesh(ringGeo, ringMat2); r2.rotation.x = Math.PI / 2;
+      group.add(r1, r2);
+
+      return {
+        mats: [mat, colMat, ringMat1, ringMat2],
+        geos: [geo, colGeo, ringGeo],
+        update(p) {
+          const ease = 1 - Math.pow(1 - p, 3);
+          col.scale.set(0.45 + ease * 1.25, 1, 0.45 + ease * 1.25);
+          colMat.opacity = Math.sin(p * Math.PI) * 0.55;
+          r1.scale.setScalar(0.35 + ease * 2.5);
+          r1.rotation.z = p * 5.0;
+          ringMat1.opacity = (1 - p) * 0.95;
+          r2.scale.setScalar(0.45 + ease * 3.1);
+          r2.position.y = p * 3.2 * scale;
+          r2.rotation.z = -p * 4.2;
+          ringMat2.opacity = (1 - p) * 0.85;
+        }
+      };
+    }
+  },
+
+  iron_overdrive: {
+    duration: 0.95,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 76 : 140;
+      const geo = createEmitterGeometry(pCount, (i) => ({
+        py: -0.5,
+        vx: 1.5 + Math.random() * 1.8, vy: 4.5 + Math.random() * 3.0, vz: 0,
+        phase: i / pCount, size: 0.88,
+        spin: (i % 2 === 0 ? 1 : -1) * 3.2, mode: i % 3 === 0 ? 3 : 1
+      }));
+      const mat = makeMaterial(0x38e8ff, 0xffc83d, 0.95, scale, 2.2);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const sphGeo = new THREE.SphereGeometry(1.4 * scale, 22, 16);
+      const sphMat = createForcefieldMaterial(0x38e8ff, 0xffc83d, 0.9);
+      const sph = new THREE.Mesh(sphGeo, sphMat);
+      group.add(sph);
+
+      return {
+        mats: [mat, sphMat],
+        geos: [geo, sphGeo],
+        update(p, elapsed) {
+          sph.scale.setScalar(0.5 + (1 - Math.pow(1 - p, 3)) * 1.9);
+          sphMat.uniforms.uTime.value = elapsed * 2.8;
+          sphMat.uniforms.uOvercharge.value = 1.0;
+          sphMat.uniforms.uOpacity.value = (1 - p) * 0.9;
+        }
+      };
+    }
+  },
+
+  iron_shield: {
+    duration: 0.88,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 68 : 120;
+      const geo = createEmitterGeometry(pCount, (i) => ({
+        vx: 3.1 + Math.random() * 0.8, vy: 1.4, vz: 0,
+        phase: i / pCount, size: 0.78, mode: i % 2 === 0 ? 1 : 3
+      }));
+      const mat = makeMaterial(0x38e8ff, 0xffc83d, 0.88, scale, 2.05);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const domeGeo = new THREE.SphereGeometry(1.8 * scale, 24, 18);
+      const domeMat = createForcefieldMaterial(0x38e8ff, 0xffc83d, 0.92);
+      const dome = new THREE.Mesh(domeGeo, domeMat);
+      group.add(dome);
+
+      return {
+        mats: [mat, domeMat],
+        geos: [geo, domeGeo],
+        update(p, elapsed) {
+          dome.scale.setScalar(0.75 + (1 - Math.pow(1 - p, 3)) * 1.08);
+          domeMat.uniforms.uTime.value = elapsed * 2.4;
+          domeMat.uniforms.uOvercharge.value = 1.0;
+          domeMat.uniforms.uOpacity.value = (1 - p) * 0.92;
+        }
+      };
+    }
+  },
+
+  iron_flight: {
+    duration: 0.65,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 56 : 100;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < pCount * 0.55) {
+          return {
+            vx: (Math.random() - 0.5) * 3.0, vy: -8.0 - Math.random() * 5.0, vz: (Math.random() - 0.5) * 3.0,
+            size: 0.85, mode: 0
+          };
+        }
+        return {
+          py: -0.2,
+          vx: 4.8 + Math.random() * 1.0, vy: 0, vz: 0,
+          phase: i / pCount, size: 1.0, mode: 3
+        };
+      });
+      const mat = makeMaterial(0xe0fbff, 0x38e8ff, 0.65, scale, 2.2);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const coneGeo = new THREE.ConeGeometry(1.15 * scale, 2.8 * scale, 16, 1, true);
+      const coneMat = new THREE.MeshBasicMaterial({
+        color: 0x38e8ff, transparent: true, opacity: 0.78,
+        side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const cone = new THREE.Mesh(coneGeo, coneMat);
+      cone.position.y = -0.8 * scale;
+      group.add(cone);
+
+      return {
+        mats: [mat, coneMat],
+        geos: [geo, coneGeo],
+        update(p) {
+          cone.scale.set(0.6 + p * 1.1, 1.0 + p * 0.5, 0.6 + p * 1.1);
+          coneMat.opacity = (1 - p) * 0.82;
+        }
+      };
+    }
+  },
+
+  // ==================== EMPRESS REIGN ====================
+
+  empress_primary: {
+    duration: 0.4,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 36 : 60;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < pCount * 0.6) {
+          const [vx, vy, vz] = randDir(3.2, 8.2);
+          return { vx, vy, vz, size: 0.55 + Math.random() * 0.55, mode: 0 };
+        }
+        return { vx: 2.2, vy: 0.2, vz: 0, phase: i / pCount, size: 0.52, mode: 3 };
+      });
+      const mat = makeMaterial(0xf5d0fe, 0xa855f7, 0.4, scale, 2.0);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+      return { mats: [mat], geos: [geo] };
+    }
+  },
+
+  empress_heavy: {
+    duration: 0.85,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 96 : 165;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < pCount * 0.45) {
+          const [vx, vy, vz] = randDir(4.8, 13.0);
+          return { vx, vy: Math.abs(vy) * 0.8, vz, size: 0.85 + Math.random() * 0.8, mode: 0 };
+        }
+        if (i < pCount * 0.78) {
+          return {
+            vx: 1.8 + Math.random() * 1.4, vy: 4.5 + Math.random() * 3.0, vz: 0,
+            phase: i / pCount, size: 0.92, spin: (i % 2 === 0 ? 1 : -1) * 2.4, mode: 1
+          };
+        }
+        return { py: -0.6, vx: 5.5 + Math.random(), vy: 0, vz: 0, phase: i / pCount, size: 1.05, mode: 3 };
+      });
+      const mat = makeMaterial(0xffd166, 0xc77dff, 0.85, scale, 2.1);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const ringGeo = new THREE.TorusGeometry(2.0 * scale, 0.08 * scale, 8, 34);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xc77dff, transparent: true, opacity: 0.9,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = Math.PI / 2;
+      group.add(ring);
+
+      return {
+        mats: [mat, ringMat],
+        geos: [geo, ringGeo],
+        update(p) {
+          ring.scale.setScalar(0.35 + (1 - Math.pow(1 - p, 3)) * 2.2);
+          ring.rotation.z = p * 4.8;
+          ringMat.opacity = (1 - p) * 0.92;
+        }
+      };
+    }
+  },
+
+  empress_multi: {
+    duration: 0.68,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 68 : 120;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < pCount * 0.62) {
+          const fan = ((i / pCount) - 0.5) * Math.PI * 1.4;
+          const spd = 6.5 + Math.random() * 6.5;
+          return {
+            vx: Math.sin(fan) * spd, vy: (Math.random() - 0.3) * 4.2, vz: -Math.cos(fan) * spd,
+            size: 0.72 + Math.random() * 0.65, mode: 0
+          };
+        }
+        return {
+          vx: 1.55 + Math.random() * 0.9, vy: 2.2 + Math.random() * 1.8, vz: 0,
+          phase: i / pCount, size: 0.82, spin: (i % 2 === 0 ? 1 : -1) * 2.8, mode: 1
+        };
+      });
+      const mat = makeMaterial(0xe0aaff, 0xffd166, 0.68, scale, 1.95);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+      return { mats: [mat], geos: [geo] };
+    }
+  },
+
+  empress_ult: {
+    duration: 1.45,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 140 : 260;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < pCount * 0.45) {
+          return {
+            py: -0.6, vx: 1.6 + Math.random() * 2.8, vy: 6.8 + Math.random() * 6.2, vz: 0,
+            phase: i / pCount, size: 1.05 + Math.random() * 0.85,
+            spin: (i % 2 === 0 ? 1 : -1) * 2.2, mode: 1
+          };
+        }
+        if (i < pCount * 0.74) {
+          return { py: -0.5, vx: 8.0 + Math.random() * 1.8, vy: 0, vz: 0, phase: i / pCount, size: 1.15, mode: 3 };
+        }
+        const [vx, , vz] = randDir(2.0, 7.5);
+        return {
+          px: vx * 0.6, py: 5.5 + Math.random() * 3.5, pz: vz * 0.6,
+          vx: vx * 0.65, vy: 0.4 + Math.random() * 1.2, vz: vz * 0.65,
+          size: 0.92 + Math.random() * 0.75, mode: 4
+        };
+      });
+      const mat = makeMaterial(0xc77dff, 0xffd166, 1.45, scale, 2.15);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const colGeo = new THREE.CylinderGeometry(0.75 * scale, 2.0 * scale, 15 * scale, 16, 1, true);
+      const colMat = new THREE.MeshBasicMaterial({
+        color: 0xc77dff, transparent: true, opacity: 0.45,
+        side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const col = new THREE.Mesh(colGeo, colMat);
+      col.position.y = 6.8 * scale;
+      group.add(col);
+
+      return {
+        mats: [mat, colMat],
+        geos: [geo, colGeo],
+        update(p) {
+          const ease = 1 - Math.pow(1 - p, 3);
+          col.scale.set(0.45 + ease * 1.2, 1, 0.45 + ease * 1.2);
+          colMat.opacity = Math.sin(p * Math.PI) * 0.5;
+        }
+      };
+    }
+  },
+
+  empress_golem: {
+    duration: 1.0,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 68 : 130;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < pCount * 0.55) {
+          return {
+            py: -0.3, vx: (Math.random() - 0.5) * 7.5, vy: 5.5 + Math.random() * 6.5, vz: (Math.random() - 0.5) * 7.5,
+            size: 0.95, mode: 0
+          };
+        }
+        return { py: -0.2, vx: 5.2 + Math.random(), vy: 0, vz: 0, phase: i / pCount, size: 1.1, mode: 3 };
+      });
+      const mat = makeMaterial(0xd946ef, 0xffd166, 1.0, scale, 2.05);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+      return { mats: [mat], geos: [geo] };
+    }
+  },
+
+  empress_revive: {
+    duration: 1.35,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 110 : 200;
+      const geo = createEmitterGeometry(pCount, (i) => ({
+        py: -0.5,
+        vx: 1.8 + Math.random() * 2.5, vy: 5.5 + Math.random() * 5.0, vz: 0,
+        phase: i / pCount, size: 1.05 + Math.random() * 0.75,
+        spin: (i % 2 === 0 ? 1 : -1) * 3.0, mode: i % 3 === 0 ? 3 : 1
+      }));
+      const mat = makeMaterial(0xffe066, 0xc77dff, 1.35, scale, 2.35);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const ringGeo = new THREE.TorusGeometry(2.2 * scale, 0.12 * scale, 8, 36);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xffd166, transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = Math.PI / 2;
+      group.add(ring);
+
+      return {
+        mats: [mat, ringMat],
+        geos: [geo, ringGeo],
+        update(p) {
+          ring.scale.setScalar(0.35 + (1 - Math.pow(1 - p, 3)) * 3.2);
+          ring.position.y = p * 2.8 * scale;
+          ringMat.opacity = (1 - p) * 0.95;
+        }
+      };
+    }
+  },
+
+  // ==================== UNIVERSAL HIT & DASH ====================
+
+  hit_flash: {
+    duration: 0.28,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 28 : 48;
+      const geo = createEmitterGeometry(pCount, () => {
+        const [vx, vy, vz] = randDir(4.5, 11.5);
+        return { vx, vy, vz, size: 0.6 + Math.random() * 0.5, mode: 0 };
+      });
+      const mat = makeMaterial(0xffffff, 0xffd166, 0.28, scale, 2.3);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+      return { mats: [mat], geos: [geo] };
+    }
+  },
+
+  dash: {
+    duration: 0.36,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 32 : 56;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < pCount * 0.6) {
+          return {
+            vx: (Math.random() - 0.5) * 2.4, vy: (Math.random() - 0.5) * 2.0, vz: 6.5 + Math.random() * 6.5,
+            size: 0.65, mode: 0
+          };
+        }
+        return { vx: 2.2, vy: 0, vz: 0, phase: i / pCount, size: 0.72, mode: 3 };
+      });
+      const mat = makeMaterial(0xe0fbff, 0x38bdf8, 0.36, scale, 1.9);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const coneGeo = new THREE.TorusGeometry(0.95 * scale, 0.055 * scale, 8, 24);
+      const coneMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: 0.85,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const ring = new THREE.Mesh(coneGeo, coneMat);
+      group.add(ring);
+
+      return {
+        mats: [mat, coneMat],
+        geos: [geo, coneGeo],
+        update(p) {
+          ring.scale.setScalar(0.45 + p * 1.9);
+          ring.position.z = p * 2.2 * scale;
+          coneMat.opacity = (1 - p) * 0.82;
+        }
+      };
+    }
+  },
+
+  hit_heavy: {
+    duration: 0.48,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 48 : 88;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < pCount * 0.65) {
+          const [vx, vy, vz] = randDir(6.5, 16.0);
+          return { vx, vy, vz, size: 0.82 + Math.random() * 0.72, mode: 0 };
+        }
+        return { vx: 4.5 + Math.random() * 1.2, vy: 0, vz: 0, phase: i / pCount, size: 1.05, mode: 3 };
+      });
+      const mat = makeMaterial(0xffffff, 0xff5400, 0.48, scale, 2.5);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const ringGeo = new THREE.TorusGeometry(1.1 * scale, 0.09 * scale, 8, 28);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      group.add(ring);
+
+      return {
+        mats: [mat, ringMat],
+        geos: [geo, ringGeo],
+        update(p) {
+          const ease = 1 - Math.pow(1 - p, 3);
+          ring.scale.setScalar(0.45 + ease * 2.6);
+          ringMat.opacity = (1 - p) * 0.95;
+        }
+      };
+    }
+  },
+
+  hit_block: {
+    duration: 0.34,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 28 : 52;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        const a = (i / pCount) * Math.PI * 2;
+        return {
+          vx: Math.cos(a) * 4.2, vy: Math.sin(a) * 4.2, vz: 3.5,
+          size: 0.65, mode: 0
+        };
+      });
+      const mat = makeMaterial(0xe0fbff, 0x38e8ff, 0.34, scale, 2.3);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const ringGeo = new THREE.TorusGeometry(0.9 * scale, 0.075 * scale, 6, 6);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x38e8ff, transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const hex = new THREE.Mesh(ringGeo, ringMat);
+      group.add(hex);
+
+      return {
+        mats: [mat, ringMat],
+        geos: [geo, ringGeo],
+        update(p) {
+          hex.scale.setScalar(0.6 + (1 - Math.pow(1 - p, 3)) * 1.9);
+          hex.rotation.z = p * 1.2;
+          ringMat.opacity = (1 - p) * 0.95;
+        }
+      };
+    }
+  },
+
+  slam_burst: {
+    duration: 0.85,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 68 : 135;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        if (i < pCount * 0.52) {
+          const [vx, , vz] = randDir(6.0, 14.5);
+          return { py: -0.2, vx, vy: 5.5 + Math.random() * 6.5, vz, size: 0.98, mode: 0 };
+        }
+        return { py: -0.2, vx: 8.2 + Math.random() * 1.8, vy: 0, vz: 0, phase: i / pCount, size: 1.2, mode: 3 };
+      });
+      const mat = makeMaterial(0xffffff, 0xff5400, 0.85, scale, 2.25);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const ringGeo = new THREE.TorusGeometry(2.2 * scale, 0.14 * scale, 8, 36);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xffd166, transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = Math.PI / 2;
+      group.add(ring);
+
+      return {
+        mats: [mat, ringMat],
+        geos: [geo, ringGeo],
+        update(p) {
+          ring.scale.setScalar(0.35 + (1 - Math.pow(1 - p, 3)) * 3.8);
+          ringMat.opacity = (1 - p) * 0.95;
+        }
+      };
+    }
+  },
+
+  slash_arc: {
+    duration: 0.42,
+    build(group, scale) {
+      const pCount = QUALITY.id === 'low' ? 40 : 76;
+      const geo = createEmitterGeometry(pCount, (i) => {
+        const arc = ((i / pCount) - 0.5) * Math.PI * 0.95;
+        const spd = 6.5 + Math.random() * 6.0;
+        return {
+          vx: Math.sin(arc) * spd, vy: (Math.random() - 0.5) * 2.2, vz: -Math.cos(arc) * spd,
+          size: 0.85, mode: 0
+        };
+      });
+      const mat = makeMaterial(0xffffff, 0x38bdf8, 0.42, scale, 2.4);
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      group.add(pts);
+
+      const arcGeo = new THREE.TorusGeometry(1.9 * scale, 0.14 * scale, 6, 22, Math.PI * 0.85);
+      arcGeo.rotateX(Math.PI / 2);
+      arcGeo.rotateY(-Math.PI * 0.42);
+      const arcMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: 0.96,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const slash = new THREE.Mesh(arcGeo, arcMat);
+      group.add(slash);
+
+      return {
+        mats: [mat, arcMat],
+        geos: [geo, arcGeo],
+        update(p) {
+          const ease = 1 - Math.pow(1 - p, 3);
+          slash.scale.setScalar(0.65 + ease * 1.65);
+          slash.position.z = -(0.5 + ease * 3.0) * scale;
+          arcMat.opacity = (1 - p) * 0.95;
+        }
+      };
+    }
+  },
+
+  beam_lance: {
+    duration: 0.62,
+    build(group, scale) {
+      return DOOM_RECIPES.iron_unibeam.build(group, scale * 0.92);
+    }
+  },
+
+  ko_burst: {
+    duration: 1.25,
+    build(group, scale) {
+      return DOOM_RECIPES.iron_ult.build(group, scale * 1.05);
+    }
   }
 };
 
@@ -731,10 +1503,37 @@ const POOL_SIZES = {
   doom_void: 2,
   doom_shield: 2,
   doom_swap: 3,
+  iron_primary: 5,
+  iron_unibeam: 2,
+  iron_heavy: 2,
+  iron_missiles: 2,
+  iron_multi: 2,
+  iron_ult: 2,
+  iron_overdrive: 2,
+  iron_shield: 2,
+  iron_flight: 2,
+  empress_primary: 5,
+  empress_heavy: 3,
+  empress_multi: 2,
+  empress_ult: 2,
   empress_shield: 2,
   empress_dim: 2,
-  empress_dim_break: 2
+  empress_dim_break: 2,
+  empress_golem: 2,
+  empress_revive: 1,
+  hit_flash: 6,
+  hit_heavy: 4,
+  hit_block: 4,
+  slam_burst: 3,
+  slash_arc: 3,
+  beam_lance: 2,
+  ko_burst: 2,
+  dash: 4
 };
+
+const _fwdVec = new THREE.Vector3(0, 0, -1);
+const _dirVec = new THREE.Vector3();
+const _orientQuat = new THREE.Quaternion();
 
 export class DoomParticleVFX {
   constructor(scene) {
@@ -806,12 +1605,12 @@ export class DoomParticleVFX {
     return Object.prototype.hasOwnProperty.call(DOOM_RECIPES, key);
   }
 
-  play(key, x, y, z, scale = 1.0) {
+  play(key, x, y, z, scale = 1.0, opts = null) {
     const list = this.pools.get(key);
     if (!list || !this.scene) return false;
 
     // Throttle high-frequency bursts so rapid firing never piles up additive overdraw!
-    const minGap = key === 'doom_primary' ? 120 : (key === 'doom_heavy' ? 90 : 60);
+    const minGap = key.endsWith('_primary') ? 95 : (key === 'hit_flash' ? 55 : (key.endsWith('_heavy') ? 90 : 60));
     const now = performance.now();
     if (now - (this._lastPlayAt[key] || 0) < minGap) return false;
     this._lastPlayAt[key] = now;
@@ -824,6 +1623,20 @@ export class DoomParticleVFX {
     slot.active = true;
     slot.elapsed = 0;
     slot.group.position.set(x, y, z);
+    if (opts?.dir) {
+      _dirVec.set(opts.dir.x, opts.dir.y, opts.dir.z);
+      if (_dirVec.lengthSq() > 0.0001) {
+        _dirVec.normalize();
+        _orientQuat.setFromUnitVectors(_fwdVec, _dirVec);
+        slot.group.quaternion.copy(_orientQuat);
+      } else {
+        slot.group.quaternion.identity();
+      }
+    } else if (opts?.yaw !== undefined) {
+      slot.group.rotation.set(opts.pitch || 0, opts.yaw, 0);
+    } else {
+      slot.group.quaternion.identity();
+    }
     slot.group.scale.setScalar(scale);
     slot.group.visible = true;
 
@@ -833,6 +1646,9 @@ export class DoomParticleVFX {
         if (m.uniforms.uTime) m.uniforms.uTime.value = 0;
         if (m.uniforms.uScale) m.uniforms.uScale.value = 1.0;
         if (m.uniforms.uPointScale) m.uniforms.uPointScale.value = scale;
+        if (opts?.color !== undefined && i === 0 && m.uniforms.uColorB) {
+          m.uniforms.uColorB.value.setHex(opts.color);
+        }
       }
     }
     if (slot.updateFn) slot.updateFn(0, 0);

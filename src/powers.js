@@ -16,6 +16,55 @@ export const SIGNATURE_POWERS = {
     { key: '3', id: 'fireballs', name: 'FIREBALL',  cd: 5 },
     { key: '4', id: 'clone',     name: 'CLONE',     cd: 18 },
     { key: '5', id: 'infshield', name: 'INF SHLD',  cd: 18 }
+  ],
+  iron_man: [
+    { key: '1', id: 'unibeam',    name: 'UNIBEAM',   cd: 9 },
+    { key: '2', id: 'fly',        name: 'FLIGHT',    cd: 8 },
+    { key: '3', id: 'missiles',   name: 'MISSILES',  cd: 6 },
+    { key: '4', id: 'overdrive',  name: 'OVERDRIVE', cd: 14 },
+    { key: '5', id: 'nanoshield', name: 'NANO SHLD', cd: 16 }
+  ],
+  void_serpent: [
+    { key: '1', id: 'venom',   name: 'VENOM',   cd: 7 },
+    { key: '2', id: 'slither', name: 'SLITHER', cd: 6 },
+    { key: '3', id: 'coil',    name: 'COIL',    cd: 10 },
+    { key: '4', id: 'fang',    name: 'FANG',    cd: 5.5 },
+    { key: '5', id: 'ward',    name: 'WARD',    cd: 14 }
+  ],
+  iron_gorgon: [
+    { key: '1', id: 'slam',   name: 'SLAM',   cd: 8 },
+    { key: '2', id: 'charge', name: 'CHARGE', cd: 7 },
+    { key: '3', id: 'cannon', name: 'CANNON', cd: 6.5 },
+    { key: '4', id: 'roar',   name: 'ROAR',   cd: 11 },
+    { key: '5', id: 'aegis',  name: 'AEGIS',  cd: 14 }
+  ],
+  astral_stalker: [
+    { key: '1', id: 'blink',  name: 'BLINK',  cd: 6 },
+    { key: '2', id: 'phase',  name: 'PHASE',  cd: 7 },
+    { key: '3', id: 'shards', name: 'SHARDS', cd: 5.5 },
+    { key: '4', id: 'slash',  name: 'SLASH',  cd: 6 },
+    { key: '5', id: 'ward',   name: 'WARD',   cd: 14 }
+  ],
+  magma_titan: [
+    { key: '1', id: 'erupt',  name: 'ERUPT',  cd: 9 },
+    { key: '2', id: 'leap',   name: 'LEAP',   cd: 7 },
+    { key: '3', id: 'meteor', name: 'METEOR', cd: 6.5 },
+    { key: '4', id: 'quake',  name: 'QUAKE',  cd: 10 },
+    { key: '5', id: 'armor',  name: 'ARMOR',  cd: 14 }
+  ],
+  frost_mantis: [
+    { key: '1', id: 'frost',  name: 'FROST',  cd: 8 },
+    { key: '2', id: 'glide',  name: 'GLIDE',  cd: 8 },
+    { key: '3', id: 'scythe', name: 'SCYTHE', cd: 5.5 },
+    { key: '4', id: 'shard',  name: 'SHARD',  cd: 5.5 },
+    { key: '5', id: 'ward',   name: 'WARD',   cd: 14 }
+  ],
+  rune_chimera: [
+    { key: '1', id: 'flare',  name: 'FLARE',  cd: 8 },
+    { key: '2', id: 'pounce', name: 'POUNCE', cd: 7 },
+    { key: '3', id: 'sting',  name: 'STING',  cd: 7 },
+    { key: '4', id: 'rune',   name: 'RUNE',   cd: 10 },
+    { key: '5', id: 'ward',   name: 'WARD',   cd: 14 }
   ]
 };
 
