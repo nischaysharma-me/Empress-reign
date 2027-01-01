@@ -899,27 +899,46 @@ func _sync_storm_meshes() -> void:
 	_next_ring.position = Vector3(tc.x, 0.14, tc.y)
 	_next_ring.scale = Vector3(tr, 1.0, tr)
 
-func tick(dt: float, mode: String, cam_pos := Vector3.ZERO) -> void:
+func tick(dt: float, mode: String, cam_pos := Vector3.ZERO, frustum = null) -> void:
 	_elapsed += dt
 	var prop_lod_dist_sq := 68.0 * 68.0
 	for c in _crystals:
 		var n: Node3D = c["node"]
-		if n.global_position.distance_squared_to(cam_pos) <= prop_lod_dist_sq:
+		var gp := n.global_position
+		if gp.distance_squared_to(cam_pos) <= prop_lod_dist_sq:
+			if frustum != null and not bool(frustum.is_sphere_visible(gp, 1.8)):
+				frustum.culled_props += 1
+				continue
+			if frustum != null: frustum.visible_props += 1
 			n.position.y = float(c["base_y"]) + sin(_elapsed * 1.9 + float(c["phase"])) * 0.45
 			n.rotation.y += dt * 0.85
 	for b in _braziers:
 		var f: Node3D = b["flame"]
-		if f.global_position.distance_squared_to(cam_pos) <= prop_lod_dist_sq:
+		var gp := f.global_position
+		if gp.distance_squared_to(cam_pos) <= prop_lod_dist_sq:
+			if frustum != null and not bool(frustum.is_sphere_visible(gp, 1.6)):
+				frustum.culled_props += 1
+				continue
+			if frustum != null: frustum.visible_props += 1
 			var fl := 0.85 + sin(_elapsed * 9.5 + float(b["phase"])) * 0.22
 			f.scale = Vector3(fl, 0.9 + sin(_elapsed * 12.0 + float(b["phase"])) * 0.25, fl)
 	for s in _shards:
 		var sn: Node3D = s["node"]
+		if frustum != null and not bool(frustum.is_sphere_visible(sn.global_position, 14.0)):
+			frustum.culled_props += 1
+			continue
+		if frustum != null: frustum.visible_props += 1
 		sn.position.y = float(s["base_y"]) + sin(_elapsed * 0.42 + float(s["phase"])) * 1.8
 		sn.rotation.y += dt * 0.12
 	for l in loot_items:
 		if not l["active"]: continue
 		var ln: Node3D = l["node"]
-		if ln.global_position.distance_squared_to(cam_pos) <= prop_lod_dist_sq:
+		var lp: Vector3 = l["pos"]
+		if lp.distance_squared_to(cam_pos) <= prop_lod_dist_sq:
+			if frustum != null and not bool(frustum.is_sphere_visible(lp, 1.8)):
+				frustum.culled_props += 1
+				continue
+			if frustum != null: frustum.visible_props += 1
 			ln.position.y = 1.35 + sin(_elapsed * 2.6 + float(l["phase"])) * 0.24
 			ln.rotation.y += dt * 1.4
 			(l["ring"] as Node3D).rotation.x += dt * 2.2

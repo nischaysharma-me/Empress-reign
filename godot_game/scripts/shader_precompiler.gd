@@ -285,6 +285,7 @@ func _warm_particles_and_multimeshes() -> void:
 	# 4. Live projectile MultiMesh instance (compiles USE_INSTANCING + INSTANCE_COLOR + BLEND_MODE_ADD!)
 	if _proj_mm != null and _proj_mm.instance_count > 0:
 		var world_front := _stage_root.global_transform.origin + Vector3(0.0, -0.35, 0.0)
+		_proj_mm.visible_instance_count = 1
 		_proj_mm.set_instance_transform(0, Transform3D(Basis.from_scale(Vector3(0.25, 0.25, 0.25)), world_front))
 		_proj_mm.set_instance_color(0, Color(0.2, 1.0, 0.6))
 		_compiled_count += 1
@@ -293,6 +294,7 @@ func _restore_projectile_multimesh() -> void:
 	if _proj_mm != null and _proj_mm.instance_count > 0:
 		var hidden := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0.0, -200.0, 0.0))
 		_proj_mm.set_instance_transform(0, hidden)
+		_proj_mm.visible_instance_count = 0
 
 # Step 3: Skinned Champion GLBs (both Opaque PBR AND Spectral/Transparent Clone PBR!)
 func _warm_skinned_champions() -> void:

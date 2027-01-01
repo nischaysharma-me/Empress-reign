@@ -87,6 +87,7 @@ var _last_dt := 0.016
 var _collision_count := 7    # torso back-plane, pelvis, thigh L/R, shin L/R, floor plane
 var _lod_level := 0          # 0=Near(60Hz IK), 1=Mid(30Hz IK), 2=Far(IK/LookAt off), 3=Ultra-Far(Rig off)
 var _ray_parity := 0
+var _frustum_culled := false
 var _initialized := false
 
 func setup(owner_body: CharacterBody3D, model_root: Node3D, char_id: String) -> void:
@@ -176,24 +177,43 @@ func reset_spring() -> void:
 		_prev_pos = _owner_body.global_position
 		_prev_yaw = _owner_body.rotation.y
 
+func set_frustum_culled(culled: bool) -> void:
+	if _frustum_culled == culled:
+		return
+	_frustum_culled = culled
+	if _frustum_culled:
+		if _look_neck != null: _look_neck.active = false
+		if _look_head != null: _look_head.active = false
+		if _rig_mod != null: _rig_mod.active = false
+	else:
+		if _owner_body != null:
+			_prev_pos = _owner_body.global_position
+			_prev_yaw = _owner_body.rotation.y
+		var look_on := (_lod_level <= 1)
+		if _look_neck != null: _look_neck.active = look_on
+		if _look_head != null: _look_head.active = look_on
+		if _rig_mod != null: _rig_mod.active = (_lod_level <= 2) or (_atk_kind != "") or (_react_kind != "")
+
 func set_lod_level(level: int) -> void:
 	var cl := clampi(level, 0, 3)
 	if _lod_level == cl:
 		return
 	_lod_level = cl
+	if _frustum_culled:
+		return
 	var look_on := (_lod_level <= 1)
 	if _look_neck != null:
 		_look_neck.active = look_on
 	if _look_head != null:
 		_look_head.active = look_on
 	if _rig_mod != null:
-		_rig_mod.active = (_lod_level <= 2) or (_atk_kind != "")
+		_rig_mod.active = (_lod_level <= 2) or (_atk_kind != "") or (_react_kind != "")
 
 # Triggers a snappy, re-triggerable upper-body combat animation layered cleanly over Walk/Run/Jump!
 func trigger_attack(kind: String) -> void:
 	_atk_kind = kind
 	_atk_t = 0.0
-	if _rig_mod != null and not _rig_mod.active:
+	if not _frustum_culled and _rig_mod != null and not _rig_mod.active:
 		_rig_mod.active = true
 	match kind:
 		"primary":
@@ -230,7 +250,7 @@ func trigger_attack(kind: String) -> void:
 func trigger_hit_reaction(kind: String, hit_dir_world := Vector3.FORWARD) -> void:
 	_react_kind = kind
 	_react_t = 0.0
-	if _rig_mod != null and not _rig_mod.active:
+	if not _frustum_culled and _rig_mod != null and not _rig_mod.active:
 		_rig_mod.active = true
 	match kind:
 		"hit_heavy":
@@ -258,7 +278,7 @@ func get_cast_hand_world(fallback: Vector3) -> Vector3:
 	return _skel.global_transform * _skel.get_bone_global_pose(b_idx).origin
 
 func update_physics(dt: float, world_look_pos: Vector3, has_target: bool, grounded: bool, airborne_power: bool, hspeed: float) -> void:
-	if not _initialized or _owner_body == null or _skel == null:
+	if not _initialized or _owner_body == null or _skel == null or _frustum_culled:
 		return
 	_last_dt = maxf(0.001, dt)
 	_desired_look_world = world_look_pos

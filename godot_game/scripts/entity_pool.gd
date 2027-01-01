@@ -263,6 +263,7 @@ func acquire_fighter(id: String, pos: Vector3, yaw: float) -> Dictionary:
 
 	chosen["in_use"] = true
 	chosen["lod_tier"] = -1
+	chosen["in_frustum"] = true
 	chosen["anim_accum"] = 0.0
 	total_reuses += 1
 
@@ -282,6 +283,7 @@ func acquire_fighter(id: String, pos: Vector3, yaw: float) -> Dictionary:
 	model.position = Vector3(0.0, float(chosen["base_model_y"]), 0.0)
 	model.rotation = Vector3(0.0, float(cfg["model_rot_y"]), 0.0)
 	model.scale = chosen["base_model_scale"]
+	model.visible = true
 
 	sh_mesh.visible = false
 	if sh_mesh.material_override is ShaderMaterial:
@@ -298,6 +300,7 @@ func acquire_fighter(id: String, pos: Vector3, yaw: float) -> Dictionary:
 	if rig != null:
 		rig._atk_kind = ""
 		rig._atk_t = 0.0
+		rig.set_frustum_culled(false)
 		rig.set_lod_level(0)
 		rig.reset_spring()
 
@@ -404,6 +407,7 @@ func acquire_clone(start_pos: Vector3, yaw: float, init_scale: float) -> Diction
 
 	chosen["in_use"] = true
 	chosen["lod_tier"] = -1
+	chosen["in_frustum"] = true
 	chosen["anim_accum"] = 0.0
 	total_reuses += 1
 
@@ -420,6 +424,7 @@ func acquire_clone(start_pos: Vector3, yaw: float, init_scale: float) -> Diction
 	model.position = Vector3(0.0, float(chosen["base_model_y"]), 0.0)
 	model.rotation = Vector3(0.0, float(chosen["model_rot_y"]), 0.0)
 	model.scale = chosen["base_model_scale"]
+	model.visible = true
 
 	var anim: AnimationPlayer = chosen["anim"]
 	if anim != null:
@@ -432,6 +437,7 @@ func acquire_clone(start_pos: Vector3, yaw: float, init_scale: float) -> Diction
 	if rig != null:
 		rig._atk_kind = ""
 		rig._atk_t = 0.0
+		rig.set_frustum_culled(false)
 		rig.set_lod_level(0)
 		rig.reset_spring()
 
@@ -499,6 +505,7 @@ func acquire_golem(start_pos: Vector3, yaw: float, init_scale: float) -> Diction
 
 	chosen["in_use"] = true
 	chosen["lod_tier"] = -1
+	chosen["in_frustum"] = true
 	chosen["anim_accum"] = 0.0
 	total_reuses += 1
 
@@ -515,6 +522,7 @@ func acquire_golem(start_pos: Vector3, yaw: float, init_scale: float) -> Diction
 	model.position = Vector3(0.0, float(chosen["base_y"]), 0.0)
 	model.rotation = Vector3(0.0, PI, 0.0)
 	model.scale = chosen["base_scale"]
+	model.visible = true
 
 	return chosen
 
@@ -571,6 +579,7 @@ func acquire_void(pos: Vector3, radius: float) -> Dictionary:
 
 	chosen["in_use"] = true
 	chosen["lod_tier"] = -1
+	chosen["in_frustum"] = true
 	chosen["anim_accum"] = 0.0
 	total_reuses += 1
 

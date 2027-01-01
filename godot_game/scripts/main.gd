@@ -19,6 +19,7 @@ const EntityPoolScript := preload("res://scripts/entity_pool.gd")
 const LODManagerScript := preload("res://scripts/lod_manager.gd")
 const FlowFieldScript := preload("res://scripts/flow_field.gd")
 const SpatialGridScript := preload("res://scripts/spatial_grid.gd")
+const FrustumCullerScript := preload("res://scripts/frustum_culler.gd")
 
 var _pbr := PBRLibrary.new()
 var _sfx: SoundEngine
@@ -29,6 +30,7 @@ var _pool: Node
 var _lod: Node
 var _flow: Node
 var _grid: Node
+var _frustum: Node
 var _nearby_buf: Array[Dictionary] = []
 var shaders_precompiled := false
 var precompiled_shader_count := 0
@@ -113,6 +115,10 @@ func _ready() -> void:
 	_grid.name = "SpatialGrid"
 	add_child(_grid)
 
+	_frustum = FrustumCullerScript.new()
+	_frustum.name = "FrustumCuller"
+	add_child(_frustum)
+
 	_ui = GameUI.new()
 	add_child(_ui)
 	_ui.setup(_pbr, _selected_char, _selected_mode, _difficulty, _arena.wfc_seed)
@@ -177,7 +183,8 @@ func _build_projectile_pool() -> void:
 	for i in range(MAX_PROJECTILES):
 		_proj_mm.set_instance_transform(i, hidden)
 		_proj_mm.set_instance_color(i, Color.WHITE)
-		_proj_data.append({"active": false, "pos": Vector3.ZERO, "safe_origin": Vector3.ZERO, "first_tick": false, "vel": Vector3.ZERO, "life": 0.0, "dmg": 18.0, "radius": 0.45, "splash": 0.0, "owner": null, "shooter_body": null, "color": Color.WHITE})
+		_proj_data.append({"active": false, "pos": Vector3.ZERO, "safe_origin": Vector3.ZERO, "first_tick": false, "vel": Vector3.ZERO, "life": 0.0, "dmg": 18.0, "radius": 0.45, "splash": 0.0, "owner": null, "shooter_body": null, "color": Color.WHITE, "hdr_color": Color.WHITE})
+	_proj_mm.visible_instance_count = 0
 
 	# Pre-allocate reusable Continuous Collision Detection (CCD) swept-sphere & ray queries
 	_ccd_sphere = SphereShape3D.new()
@@ -281,10 +288,9 @@ func _clear_match() -> void:
 	_dash_cd = 0.0
 	_cam_ready = false
 	_ui.set_drop_countdown(0, false)
-	var hidden := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -200, 0))
 	for i in range(MAX_PROJECTILES):
 		_proj_data[i]["active"] = false
-		_proj_mm.set_instance_transform(i, hidden)
+	_proj_mm.visible_instance_count = 0
 
 func _spawn_fighter(id: String, is_player: bool, pos: Vector3, yaw: float, sky_drop: bool) -> Dictionary:
 	var slot: Dictionary = _pool.acquire_fighter(id, pos, yaw)
@@ -452,18 +458,20 @@ func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
 	if not _paused:
 		_elapsed += dt
-		_arena.tick(dt, _selected_mode if _state == "playing" else "practice", _cam.global_position)
+		if _state == "title":
+			var a := _elapsed * 0.24
+			_cam.position = Vector3(sin(a) * 11.5, 4.4, cos(a) * 11.5)
+			_cam.look_at(Vector3(0.0, 1.5, 0.0), Vector3.UP)
+		elif _state == "playing":
+			_update_camera(dt)
+		_frustum.update_from_camera(_cam)
+		_arena.tick(dt, _selected_mode if _state == "playing" else "practice", _cam.global_position, _frustum)
 
 	if _state == "title":
-		var a := _elapsed * 0.24
-		_cam.position = Vector3(sin(a) * 11.5, 4.4, cos(a) * 11.5)
-		_cam.look_at(Vector3(0.0, 1.5, 0.0), Vector3.UP)
 		_ui.update_hud({}, 0, 0, _arena, _fighters, dt)
 		return
 
 	if _state == "playing":
-		if not _paused:
-			_update_camera(dt)
 		var alive := 0
 		for f in _fighters:
 			if f["alive"]: alive += 1
@@ -486,6 +494,7 @@ func _physics_process(delta: float) -> void:
 			_ui.set_banner("ARENA LIVE — FIGHT!", 1.8)
 			_sfx.elimination()
 
+	_frustum.update_from_camera(_cam)
 	_grid.rebuild_dynamic(_fighters, _clones, _golems)
 	_update_player(dt)
 	_update_shared_flow_field(dt)
@@ -494,7 +503,7 @@ func _physics_process(delta: float) -> void:
 	_update_voids(dt)
 	_update_clones_and_golems(dt)
 	_grid.rebuild_dynamic(_fighters, _clones, _golems)
-	_lod.update_entities(_cam.global_position, _fighters, _clones, _golems, dt)
+	_lod.update_entities(_cam.global_position, _fighters, _clones, _golems, dt, _frustum)
 	_update_projectiles(dt)
 
 func _update_shared_flow_field(dt: float) -> void:
@@ -581,21 +590,30 @@ func _update_fighters(dt: float) -> void:
 		f["pos"] = body.global_position
 
 		var on_floor := body.is_on_floor()
+		var in_view := bool(f.get("in_frustum", true))
 		if on_floor and not bool(f["was_floor"]):
 			f["squash"] = 0.20
-			_vfx.footstep_dust(f["pos"])
+			if in_view: _vfx.footstep_dust(f["pos"])
 			if f["is_player"]: _sfx.land(); _shake = maxf(_shake, 0.20)
 			if f["sky_dropping"]:
 				f["sky_dropping"] = false
-				_vfx.shockwave(f["pos"], f["accent"], 7.5, 0.55)
+				if in_view: _vfx.shockwave(f["pos"], f["accent"], 7.5, 0.55)
 		f["was_floor"] = on_floor
 
 		f["root"].rotation.y = f["yaw"]
-		f["root"].visible = f["is_player"] or float(f["dim_timer"]) <= 0.0
+		f["root"].visible = (f["is_player"] or float(f["dim_timer"]) <= 0.0) and in_view
 		var sm: MeshInstance3D = f["shield_mesh"]
 		sm.visible = f["root"].visible and (float(f["shield_timer"]) > 0.0 or float(f["inf_shield_timer"]) > 0.0)
 		if sm.visible and sm.material_override is ShaderMaterial:
 			(sm.material_override as ShaderMaterial).set_shader_parameter("overcharge", 1.0 if float(f["inf_shield_timer"]) > 0.0 else 0.0)
+
+		if not in_view:
+			if f["atk_kind"] != "":
+				f["atk_t"] = float(f["atk_t"]) + dt
+				if float(f["atk_t"]) >= float(f["atk_dur"]): f["atk_kind"] = ""
+			if _selected_mode != "practice" and _arena.is_outside_storm(f["pos"]):
+				_apply_damage(f, float(_arena.storm["damage_per_sec"]) * dt, null, true)
+			continue
 
 		var hspd := Vector2(f["vel"].x, f["vel"].z).length()
 		var model: Node3D = f["model"]
@@ -1163,6 +1181,8 @@ func _update_clones_and_golems(dt: float) -> void:
 			u["vel"] = _move_character_ccd(ub, uv, dt)
 			u["pos"] = ub.global_position
 			ub.rotation.y = float(u["yaw"])
+			if not bool(u.get("in_frustum", true)):
+				continue
 
 			var hspd := Vector2(u["vel"].x, u["vel"].z).length()
 			if u["anim"] != null:
@@ -1205,7 +1225,7 @@ func _spawn_projectile(pos: Vector3, vel: Vector3, dmg: float, radius: float, sp
 	p["owner"] = owner
 	p["shooter_body"] = shooter_body
 	p["color"] = col
-	_proj_mm.set_instance_color(idx, Color(col.r * 1.6, col.g * 1.6, col.b * 1.6))
+	p["hdr_color"] = Color(col.r * 1.6, col.g * 1.6, col.b * 1.6)
 
 # Continuous Collision Detection (CCD) Character Substepper:
 # Splits high-velocity movement (Dashes, Void Knockbacks, Sky-Drops, FPS spikes) into <= 0.34m
@@ -1309,8 +1329,8 @@ func _build_projectile_excludes(p: Dictionary) -> Array[RID]:
 	return ex
 
 func _update_projectiles(dt: float) -> void:
-	var hidden := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -200, 0))
 	var space := get_world_3d().direct_space_state
+	var vis_proj := 0
 	for i in range(MAX_PROJECTILES):
 		var p: Dictionary = _proj_data[i]
 		if not p["active"]: continue
@@ -1340,19 +1360,29 @@ func _update_projectiles(dt: float) -> void:
 		p["pos"] = hit_pos
 		if hit:
 			var sp: float = p["splash"]
+			var fx_vis := bool(_frustum.is_sphere_visible(hit_pos, maxf(2.4, sp + 1.5)))
 			if sp > 0.0:
-				_vfx.shockwave(hit_pos, p["color"], sp, 0.45)
+				if fx_vis: _vfx.shockwave(hit_pos, p["color"], sp, 0.45)
+				else: _frustum.culled_vfx += 1
 				_sfx.explosion()
 				_grid.query_fighters_in_radius(hit_pos, sp, p["owner"], false, _nearby_buf)
 				for f in _nearby_buf:
 					_apply_damage(f, float(p["dmg"]) * 0.5, p["owner"], false)
 					var push: Vector3 = (f["pos"] - hit_pos).normalized()
 					f["vel"] += Vector3(push.x * 14.0, 5.5, push.z * 14.0)
-			_vfx.burst(hit_pos, p["color"], sp > 0.0)
+			if fx_vis: _vfx.burst(hit_pos, p["color"], sp > 0.0)
+			else: _frustum.culled_vfx += 1
 			p["active"] = false
-			_proj_mm.set_instance_transform(i, hidden)
 		else:
-			_proj_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * (float(p["radius"]) / 0.45)), hit_pos))
+			var rad: float = p["radius"]
+			if bool(_frustum.is_sphere_visible(hit_pos, rad + 0.75)):
+				_proj_mm.set_instance_transform(vis_proj, Transform3D(Basis.from_scale(Vector3.ONE * (rad / 0.45)), hit_pos))
+				_proj_mm.set_instance_color(vis_proj, p["hdr_color"])
+				vis_proj += 1
+				_frustum.visible_projectiles += 1
+			else:
+				_frustum.culled_projectiles += 1
+	_proj_mm.visible_instance_count = vis_proj
 
 func _apply_damage(victim: Dictionary, amount: float, attacker, from_storm: bool) -> void:
 	if not victim["alive"] or float(victim["dim_timer"]) > 0.0: return
@@ -1375,8 +1405,10 @@ func _apply_damage(victim: Dictionary, amount: float, attacker, from_storm: bool
 		_dmg_dealt += amount
 		_ui.flash_hit(amount >= 32.0)
 		_sfx.hit(amount >= 32.0)
-		var sp := _cam.unproject_position(victim["pos"] + Vector3(0, 2.5, 0))
-		_ui.spawn_damage_number(sp, "-%d" % int(round(amount)), Color(0.3, 0.79, 0.94) if hit_shield else (Color(1.0, 0.82, 0.4) if amount >= 32.0 else Color.WHITE), amount >= 32.0)
+		var dmg_pt: Vector3 = victim["pos"] + Vector3(0, 2.5, 0)
+		if not _cam.is_position_behind(dmg_pt) and bool(_frustum.is_sphere_visible(dmg_pt, 1.5)):
+			var sp := _cam.unproject_position(dmg_pt)
+			_ui.spawn_damage_number(sp, "-%d" % int(round(amount)), Color(0.3, 0.79, 0.94) if hit_shield else (Color(1.0, 0.82, 0.4) if amount >= 32.0 else Color.WHITE), amount >= 32.0)
 
 	if float(victim["hp"]) <= 0.0:
 		if victim["revive_available"]:

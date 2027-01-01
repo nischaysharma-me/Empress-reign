@@ -44,6 +44,7 @@ static func prepare_slot_lods(slot: Dictionary) -> void:
 				mi.mesh = _build_or_get_lod_mesh(am)
 	slot["lod_meshes"] = meshes
 	slot["lod_tier"] = -1
+	slot["in_frustum"] = true
 	slot["anim_accum"] = 0.0
 
 static func _collect_meshes(n: Node, out: Array[MeshInstance3D]) -> void:
@@ -122,7 +123,7 @@ static func compute_tier_with_hysteresis(dist: float, prev_tier: int) -> int:
 			if dist < DIST_LOD3 - HYSTERESIS: return compute_tier_with_hysteresis(dist, -1)
 			return 3
 
-func update_entities(cam_pos: Vector3, fighters: Array[Dictionary], clones: Array[Dictionary], golems: Array[Dictionary], dt: float) -> void:
+func update_entities(cam_pos: Vector3, fighters: Array[Dictionary], clones: Array[Dictionary], golems: Array[Dictionary], dt: float, frustum = null) -> void:
 	_frame_counter += 1
 	tier_counts = [0, 0, 0, 0]
 
@@ -130,9 +131,12 @@ func update_entities(cam_pos: Vector3, fighters: Array[Dictionary], clones: Arra
 		var f: Dictionary = fighters[i]
 		if not bool(f.get("alive", false)):
 			continue
-		# Local player is ALWAYS Tier 0 (maximum detail, shadows, 60Hz IK & animation!)
+		var is_p := bool(f.get("is_player", false))
+		var in_view := true if frustum == null else bool(frustum.is_combatant_visible(f["pos"], is_p))
+		if not _sync_frustum_state(f, in_view, frustum):
+			continue
 		var tier := 0
-		if not bool(f.get("is_player", false)):
+		if not is_p:
 			var dist := cam_pos.distance_to(f["pos"])
 			var slot: Dictionary = f.get("_pool_slot", {})
 			var prev_t := int(slot.get("lod_tier", -1))
@@ -142,6 +146,9 @@ func update_entities(cam_pos: Vector3, fighters: Array[Dictionary], clones: Arra
 
 	for j in range(clones.size()):
 		var c: Dictionary = clones[j]
+		var in_view := true if frustum == null else bool(frustum.is_combatant_visible(c["pos"], false))
+		if not _sync_frustum_state(c, in_view, frustum):
+			continue
 		var dist := cam_pos.distance_to(c["pos"])
 		var slot: Dictionary = c.get("_pool_slot", {})
 		var tier := compute_tier_with_hysteresis(dist, int(slot.get("lod_tier", -1)))
@@ -150,11 +157,48 @@ func update_entities(cam_pos: Vector3, fighters: Array[Dictionary], clones: Arra
 
 	for k in range(golems.size()):
 		var g: Dictionary = golems[k]
+		var in_view := true if frustum == null else bool(frustum.is_combatant_visible(g["pos"], false))
+		if not _sync_frustum_state(g, in_view, frustum):
+			continue
 		var dist := cam_pos.distance_to(g["pos"])
 		var slot: Dictionary = g.get("_pool_slot", {})
 		var tier := compute_tier_with_hysteresis(dist, int(slot.get("lod_tier", -1)))
 		_apply_unit_lod(g, tier, dt, k + 23)
 		tier_counts[tier] += 1
+
+func _sync_frustum_state(unit: Dictionary, in_view: bool, frustum) -> bool:
+	unit["in_frustum"] = in_view
+	var slot: Dictionary = unit.get("_pool_slot", {})
+	var was_in := bool(slot.get("in_frustum", true))
+
+	if not in_view:
+		if frustum != null:
+			frustum.culled_entities += 1
+		if was_in:
+			slot["in_frustum"] = false
+			if unit.has("model") and is_instance_valid(unit["model"]):
+				(unit["model"] as Node3D).visible = false
+			if slot.has("aura") and is_instance_valid(slot["aura"]):
+				(slot["aura"] as Node3D).visible = false
+			var anim: AnimationPlayer = unit.get("anim", null)
+			if anim != null:
+				anim.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+			var rig = unit.get("rig", null)
+			if rig != null:
+				(rig as CharacterRigController).set_frustum_culled(true)
+		return false
+
+	if frustum != null:
+		frustum.visible_entities += 1
+	if not was_in:
+		slot["in_frustum"] = true
+		slot["lod_tier"] = -1
+		if unit.has("model") and is_instance_valid(unit["model"]):
+			(unit["model"] as Node3D).visible = true
+		var rig = unit.get("rig", null)
+		if rig != null:
+			(rig as CharacterRigController).set_frustum_culled(false)
+	return true
 
 func _apply_unit_lod(unit: Dictionary, tier: int, dt: float, stagger_id: int) -> void:
 	unit["lod_tier"] = tier
