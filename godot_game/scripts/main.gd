@@ -855,12 +855,21 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 				cds[1] = 10.0
 				f["fly_timer"] = 0.0 if float(f["fly_timer"]) > 0.0 else 7.0
 				if f["is_player"]: _sfx.dash()
-			2: # GOLEMS (moving & shooting volcanic stone golems — never counted as player!)
+			2: # GOLEMS (summons 2 animated volcanic stone golems emerging smoothly on left & right flanks!)
 				cds[2] = 16.0
-				if _golems.size() < 4:
-					_spawn_stone_golem(f)
-					_ui.set_banner("STONE GOLEM SUMMONED!", 1.3)
-					if f["is_player"]: _sfx.shield()
+				var g_spawned := 0
+				for side in [-1.0, 1.0]:
+					if _golems.size() >= 4:
+						break
+					_spawn_stone_golem(f, side)
+					g_spawned += 1
+				if g_spawned > 0:
+					_vfx.burst(f["pos"] + Vector3(0, 1.35, 0), Color(0.78, 0.49, 1.0), true)
+					_vfx.shockwave(f["pos"] + Vector3(0, 0.2, 0), Color(0.78, 0.49, 1.0), 6.5, 0.55)
+					_ui.set_banner("2 STONE GOLEMS SUMMONED!" if g_spawned == 2 else "STONE GOLEM SUMMONED!", 1.5)
+					if f["is_player"]:
+						_sfx.shield()
+						_shake = maxf(_shake, 0.16)
 			3: # FIREBALL x5
 				cds[3] = 5.5
 				var base := -_cam.global_transform.basis.z.normalized() if f["is_player"] else Vector3(-sin(f["yaw"]), 0, -cos(f["yaw"]))
@@ -994,15 +1003,23 @@ func _spawn_doom_clone(owner: Dictionary, flank_side := 1.0) -> void:
 		"accent": Color(0.15, 0.96, 0.52)
 	})
 
-func _spawn_stone_golem(owner: Dictionary) -> void:
+func _spawn_stone_golem(owner: Dictionary, flank_side := 1.0) -> void:
 	var body := CharacterBody3D.new()
-	body.collision_layer = 2
-	body.collision_mask = 3
+	# Disable collision while emerging so Jolt never bumps Empress!
+	body.collision_layer = 0
+	body.collision_mask = 0
 	body.floor_snap_length = 0.35
-	var p: Vector3 = owner["pos"] + Vector3(randf_range(-4.0, 4.0), 0.15, randf_range(-4.0, 4.0))
+
 	var yaw: float = owner["yaw"]
-	body.position = p
+	var right_vec := Vector3(cos(yaw), 0.0, -sin(yaw))
+	var fwd_vec := Vector3(-sin(yaw), 0.0, -cos(yaw))
+	var start_pos: Vector3 = owner["pos"] + right_vec * (flank_side * 1.1) + Vector3(0.0, -0.35, 0.0)
+	var target_pos: Vector3 = owner["pos"] + right_vec * (flank_side * 3.9) + fwd_vec * 1.1
+	target_pos.y = owner["pos"].y + 0.05
+
+	body.position = start_pos
 	body.rotation.y = yaw
+	body.scale = Vector3.ONE * 0.14
 	add_child(body)
 
 	var mcol := CollisionShape3D.new()
@@ -1026,7 +1043,6 @@ func _spawn_stone_golem(owner: Dictionary) -> void:
 		model.position.y = 1.2
 		body.add_child(model)
 
-	_vfx.burst(p + Vector3(0, 1.2, 0), Color(0.78, 0.49, 1.0), false)
 	_golems.append({
 		"kind": "golem",
 		"root": body,
@@ -1035,14 +1051,18 @@ func _spawn_stone_golem(owner: Dictionary) -> void:
 		"anim": null,
 		"rig": null,
 		"owner": owner,
-		"pos": p,
+		"pos": start_pos,
 		"vel": Vector3.ZERO,
 		"yaw": yaw,
 		"hp": 115.0,
 		"life": 22.0,
-		"cd": 0.65,
+		"cd": 0.95,
+		"emerge_t": 0.0,
+		"emerge_dur": 0.80,
+		"emerge_start": start_pos,
+		"emerge_target": target_pos,
 		"anim_lock": 0.0,
-		"strafe": 1.0 if randf() > 0.5 else -1.0,
+		"strafe": flank_side,
 		"ai_timer": randf_range(1.0, 2.2),
 		"accent": Color(0.78, 0.49, 1.0)
 	})
