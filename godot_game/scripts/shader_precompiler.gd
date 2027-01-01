@@ -12,6 +12,7 @@ signal precompile_completed(total_compiled: int)
 const FORCEFIELD_SHADER := preload("res://shaders/forcefield.gdshader")
 const VOID_DOME_SHADER := preload("res://shaders/void_dome.gdshader")
 const STORM_WALL_SHADER := preload("res://shaders/storm_wall.gdshader")
+const VATBakerScript := preload("res://scripts/vat_baker.gd")
 
 var _host: Node3D
 var _cam: Camera3D
@@ -319,6 +320,17 @@ func _warm_skinned_champions() -> void:
 		_stage_root.add_child(inst)
 		_pbr.apply_character_pbr(inst, String(sp[1]), bool(sp[2]))
 		_compiled_count += _count_meshes(inst)
+
+	# Also precompile the GPU Vertex Animation Texture (VAT) Run shaders (opaque + alpha/spectral)!
+	for vat_spec in [["doom", "res://assets/models/doctor_doom.glb", false, -0.6], ["doom", "res://assets/models/doctor_doom.glb", true, 0.0], ["empress", "res://assets/models/sorceress.glb", false, 0.6]]:
+		var baked := VATBakerScript.get_or_bake_run(String(vat_spec[0]), String(vat_spec[1]), _pbr, self)
+		var vmi := VATBakerScript.create_vat_mesh_instance(baked, bool(vat_spec[2]), 0.1)
+		if vmi != null:
+			vmi.visible = true
+			vmi.scale = Vector3.ONE * 0.35
+			vmi.position = Vector3(float(vat_spec[3]), 0.25, -0.4)
+			_stage_root.add_child(vmi)
+			_compiled_count += vmi.mesh.get_surface_count()
 
 # Step 4: Every other GLB character in CharacterRoster (6 Sculta 3D Hybrids + any custom GLBs)
 func _warm_roster_creatures() -> void:

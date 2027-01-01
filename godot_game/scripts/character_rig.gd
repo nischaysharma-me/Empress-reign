@@ -97,7 +97,7 @@ func setup(owner_body: CharacterBody3D, model_root: Node3D, char_id: String) -> 
 	_base_model_rot_y = model_root.rotation.y
 	_base_model_scale = model_root.scale
 	_exclude_rids = [owner_body.get_rid()]
-	_prev_pos = owner_body.global_position
+	_prev_pos = owner_body.global_position if owner_body.is_inside_tree() else owner_body.position
 	_prev_yaw = owner_body.rotation.y
 
 	_skel = _find_skeleton(model_root)
@@ -414,7 +414,8 @@ func update_physics(dt: float, world_look_pos: Vector3, has_target: bool, ground
 func _apply_rig_modification() -> void:
 	if not _initialized or _skel == null:
 		return
-	var skel_scale := maxf(0.01, _skel.global_transform.basis.y.length())
+	var skel_basis := _skel.global_transform.basis if _skel.is_inside_tree() else _skel.transform.basis
+	var skel_scale := maxf(0.01, skel_basis.y.length())
 
 	# 1. Ground Alignment: lower/lift Hips ONLY when terrain height deviates from body origin
 	if _idx_hips >= 0 and absf(_hip_offset) > 0.002:

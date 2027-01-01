@@ -630,22 +630,30 @@ func _update_fighters(dt: float) -> void:
 		var base_sc: Vector3 = f["base_model_scale"]
 		var sq := maxf(0.0, float(f["squash"]) - dt * 1.4)
 		f["squash"] = sq
+		var using_vat_run := false
 		if f["anim"] != null:
-			# Rigged GLB Champions (Doom & Empress): legs ALWAYS animate smoothly (attacks layer on upper body!)
+			# Rigged GLB Champions (Doom & Empress): use GPU Vertex Animation Texture (VAT) for pure Run!
 			var anim: AnimationPlayer = f["anim"]
 			var target := "Idle"
 			var spd_sc := 1.0
 			if float(f["fly_timer"]) > 0.0 and anim.has_animation("Fly_Hover"): target = "Fly_Hover"
 			elif (f["sky_dropping"] or not on_floor) and anim.has_animation("Jump"): target = "Jump"
-			elif hspd >= 7.8 and anim.has_animation("Run"): target = "Run"; spd_sc = clampf(hspd / 11.5, 0.85, 1.38)
+			elif hspd >= 6.8 and anim.has_animation("Run"): target = "Run"; spd_sc = clampf(hspd / 11.5, 0.85, 1.38)
 			elif hspd >= 0.8 and anim.has_animation("Walk"): target = "Walk"; spd_sc = clampf(hspd / 5.5, 0.78, 1.35)
-			anim.speed_scale = spd_sc
-			if anim.current_animation != target and anim.has_animation(target):
-				anim.play(target, 0.16)
+
 			if sq > 0.01:
 				model.scale = Vector3(base_sc.x * (1.0 + sq * 0.35), base_sc.y * (1.0 - sq * 0.4), base_sc.z * (1.0 + sq * 0.35))
 			else:
 				model.scale = base_sc
+
+			var f_rig: CharacterRigController = f["rig"]
+			var rig_busy := (f_rig != null) and (f_rig._atk_kind != "" or f_rig._react_kind != "")
+			var want_vat := (target == "Run") and not rig_busy
+			using_vat_run = bool(_lod.set_unit_vat_run(f, want_vat, spd_sc))
+			if not using_vat_run:
+				anim.speed_scale = spd_sc
+				if anim.current_animation != target and anim.has_animation(target):
+					anim.play(target, 0.16)
 		else:
 			# Sculta 3D GLB Hybrid Creatures: hover/stride bob + snappy procedural attack lunge/twist/flare!
 			var cfg: Dictionary = f["cfg"]
@@ -690,8 +698,8 @@ func _update_fighters(dt: float) -> void:
 				_vfx.footstep_dust(f["pos"], Color(0.55, 0.65, 0.78))
 				if f["is_player"]: _sfx.footstep((f["cfg"] as Dictionary)["is_heavy"])
 
-		# Update Foot IK, Ground Alignment, Head Look-At, Spring Bones & Cloth Collision (SpatialGrid neighbor query!)
-		if f["rig"] != null:
+		# Update Foot IK, Ground Alignment, Head Look-At, Spring Bones & Cloth Collision (skipped during GPU VAT Run!)
+		if f["rig"] != null and not using_vat_run:
 			var look_pos := Vector3.ZERO
 			var has_t := false
 			var near_o: Dictionary = _grid.find_nearest_enemy_fighter(f["pos"], 46.0, f, false)
@@ -1195,16 +1203,21 @@ func _update_clones_and_golems(dt: float) -> void:
 				continue
 
 			var hspd := Vector2(u["vel"].x, u["vel"].z).length()
+			var clone_vat := false
 			if u["anim"] != null:
 				var ua: AnimationPlayer = u["anim"]
 				var clip := "Idle"
 				var spd_sc := 1.0
 				if not ub.is_on_floor() and ua.has_animation("Jump"): clip = "Jump"
-				elif hspd >= 7.0 and ua.has_animation("Run"): clip = "Run"; spd_sc = clampf(hspd / 10.5, 0.85, 1.35)
+				elif hspd >= 6.8 and ua.has_animation("Run"): clip = "Run"; spd_sc = clampf(hspd / 10.5, 0.85, 1.35)
 				elif hspd >= 0.8 and ua.has_animation("Walk"): clip = "Walk"; spd_sc = clampf(hspd / 5.0, 0.78, 1.3)
-				ua.speed_scale = spd_sc
-				if ua.current_animation != clip and ua.has_animation(clip):
-					ua.play(clip, 0.16)
+				var u_rig: CharacterRigController = u["rig"]
+				var u_busy := (u_rig != null) and (u_rig._atk_kind != "" or u_rig._react_kind != "")
+				clone_vat = bool(_lod.set_unit_vat_run(u, clip == "Run" and not u_busy, spd_sc))
+				if not clone_vat:
+					ua.speed_scale = spd_sc
+					if ua.current_animation != clip and ua.has_animation(clip):
+						ua.play(clip, 0.16)
 			elif u.has("base_y"):
 				var gm: Node3D = u["model"]
 				var g_lunge := 0.0
@@ -1216,7 +1229,7 @@ func _update_clones_and_golems(dt: float) -> void:
 				gm.position = Vector3(0.0, float(u["base_y"]) + sin(_elapsed * 8.0) * minf(0.12, hspd * 0.015), -0.28 * g_lunge)
 				gm.rotation.x = -0.24 * g_lunge
 
-			if u["rig"] != null:
+			if u["rig"] != null and not clone_vat:
 				(u["rig"] as CharacterRigController).update_physics(dt, look_pos, has_t, ub.is_on_floor(), false, hspd)
 
 func _spawn_projectile(pos: Vector3, vel: Vector3, dmg: float, radius: float, splash: float, col: Color, owner: Dictionary, safe_origin := Vector3.INF, shooter_body: CollisionObject3D = null) -> void:

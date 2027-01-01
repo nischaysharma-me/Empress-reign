@@ -42,6 +42,8 @@ static func prepare_slot_lods(slot: Dictionary) -> void:
 			var am := mi.mesh as ArrayMesh
 			if not _has_surface_lods(am):
 				mi.mesh = _build_or_get_lod_mesh(am)
+	if slot.get("vat_mesh") != null and is_instance_valid(slot["vat_mesh"]):
+		meshes.append(slot["vat_mesh"] as MeshInstance3D)
 	slot["lod_meshes"] = meshes
 	slot["lod_tier"] = -1
 	slot["in_frustum"] = true
@@ -178,6 +180,8 @@ func _sync_frustum_state(unit: Dictionary, in_view: bool, frustum) -> bool:
 			slot["in_frustum"] = false
 			if unit.has("model") and is_instance_valid(unit["model"]):
 				(unit["model"] as Node3D).visible = false
+			if slot.get("vat_mesh") != null and is_instance_valid(slot["vat_mesh"]):
+				(slot["vat_mesh"] as Node3D).visible = false
 			if slot.has("aura") and is_instance_valid(slot["aura"]):
 				(slot["aura"] as Node3D).visible = false
 			var anim: AnimationPlayer = unit.get("anim", null)
@@ -193,12 +197,61 @@ func _sync_frustum_state(unit: Dictionary, in_view: bool, frustum) -> bool:
 	if not was_in:
 		slot["in_frustum"] = true
 		slot["lod_tier"] = -1
+		var vat_on := bool(slot.get("vat_active", false))
+		if slot.get("vat_mesh") != null and is_instance_valid(slot["vat_mesh"]):
+			(slot["vat_mesh"] as Node3D).visible = vat_on
 		if unit.has("model") and is_instance_valid(unit["model"]):
-			(unit["model"] as Node3D).visible = true
+			(unit["model"] as Node3D).visible = not vat_on
 		var rig = unit.get("rig", null)
-		if rig != null:
+		if rig != null and not vat_on:
 			(rig as CharacterRigController).set_frustum_culled(false)
 	return true
+
+# Switches a running Champion or Doombot Clone onto its baked GPU Vertex Animation Texture (VAT) Run mesh
+# (0 CPU bone evaluation, 0 Skeleton3D skinning!), seamlessly restoring Skeleton3D on stop/jump/attack!
+func set_unit_vat_run(unit: Dictionary, use_vat: bool, speed_scale := 1.0) -> bool:
+	var slot: Dictionary = unit.get("_pool_slot", {})
+	var vat_mi: MeshInstance3D = slot.get("vat_mesh", null)
+	if vat_mi == null or not is_instance_valid(vat_mi):
+		return false
+
+	var in_view := bool(unit.get("in_frustum", true))
+	var was_vat := bool(slot.get("vat_active", false))
+
+	if use_vat:
+		vat_mi.set_instance_shader_parameter("anim_speed", speed_scale)
+		if unit.has("model") and is_instance_valid(unit["model"]):
+			var mdl := unit["model"] as Node3D
+			vat_mi.position = mdl.position
+			vat_mi.basis = mdl.basis
+		if not was_vat:
+			slot["vat_active"] = true
+			if in_view:
+				vat_mi.visible = true
+				if unit.has("model") and is_instance_valid(unit["model"]):
+					(unit["model"] as Node3D).visible = false
+			var anim: AnimationPlayer = unit.get("anim", null)
+			if anim != null:
+				anim.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+			var rig = unit.get("rig", null)
+			if rig != null:
+				(rig as CharacterRigController).set_frustum_culled(true)
+		return true
+
+	if was_vat:
+		slot["vat_active"] = false
+		vat_mi.visible = false
+		if in_view:
+			if unit.has("model") and is_instance_valid(unit["model"]):
+				(unit["model"] as Node3D).visible = true
+			var tier := maxi(0, int(slot.get("lod_tier", 0)))
+			var anim: AnimationPlayer = unit.get("anim", null)
+			if anim != null:
+				anim.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE if tier <= 1 else AnimationPlayer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+			var rig = unit.get("rig", null)
+			if rig != null:
+				(rig as CharacterRigController).set_frustum_culled(false)
+	return false
 
 func _apply_unit_lod(unit: Dictionary, tier: int, dt: float, stagger_id: int) -> void:
 	unit["lod_tier"] = tier
@@ -225,14 +278,14 @@ func _apply_unit_lod(unit: Dictionary, tier: int, dt: float, stagger_id: int) ->
 
 		var anim: AnimationPlayer = unit.get("anim", null)
 		if anim != null:
-			if tier <= 1:
+			if tier <= 1 and not bool(slot.get("vat_active", false)):
 				anim.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
 				slot["anim_accum"] = 0.0
 			else:
 				anim.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 
-	# Step distant manual AnimationPlayers at 20 Hz (LOD 2) or 12 Hz (LOD 3) with exact accumulated dt!
-	if tier >= 2:
+	# Step distant manual AnimationPlayers at 20 Hz (LOD 2) or 12 Hz (LOD 3) when not running via GPU VAT!
+	if tier >= 2 and not bool(slot.get("vat_active", false)):
 		var anim: AnimationPlayer = unit.get("anim", null)
 		if anim != null:
 			var acc := float(slot.get("anim_accum", 0.0)) + dt

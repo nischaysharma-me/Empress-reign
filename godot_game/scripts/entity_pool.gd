@@ -15,6 +15,7 @@ const PARK_POS := Vector3(0.0, -350.0, 0.0)
 const FORCEFIELD_SHADER := preload("res://shaders/forcefield.gdshader")
 const VOID_DOME_SHADER := preload("res://shaders/void_dome.gdshader")
 const LODManagerScript := preload("res://scripts/lod_manager.gd")
+const VATBakerScript := preload("res://scripts/vat_baker.gd")
 
 var _host: Node3D
 var _showcase_root: Node3D
@@ -46,12 +47,18 @@ func setup(host: Node3D, showcase_root: Node3D, pbr: PBRLibrary) -> void:
 	_showcase_root = showcase_root
 	_pbr = pbr
 	_init_shared_geometry()
+	_prebake_vat_runs()
 	_prebuild_showcase_pool()
 	_prebuild_fighter_pool()
 	_prebuild_clone_pool()
 	_prebuild_golem_pool()
 	_prebuild_void_pool()
 	_ready_complete = true
+
+func _prebake_vat_runs() -> void:
+	for cid in ["doom", "empress"]:
+		var cfg := CharacterRoster.get_by_id(cid)
+		VATBakerScript.get_or_bake_run(cid, String(cfg.get("model_path", "")), _pbr, self)
 
 func _init_shared_geometry() -> void:
 	_fighter_cap_shape = CapsuleShape3D.new()
@@ -232,12 +239,24 @@ func _create_fighter_slot(id: String) -> Dictionary:
 	sh_mesh.visible = false
 	body.add_child(sh_mesh)
 
+	var vat_mi: MeshInstance3D = null
+	if id == "doom" or id == "empress":
+		var baked := VATBakerScript.get_or_bake_run(id, path, _pbr, self)
+		vat_mi = VATBakerScript.create_vat_mesh_instance(baked, false, randf())
+		if vat_mi != null:
+			vat_mi.position = model.position
+			vat_mi.rotation = model.rotation
+			vat_mi.scale = model.scale
+			body.add_child(vat_mi)
+
 	var slot := {
 		"in_use": false,
 		"id": id,
 		"cfg": cfg,
 		"body": body,
 		"model": model,
+		"vat_mesh": vat_mi,
+		"vat_active": false,
 		"base_model_y": model.position.y,
 		"base_model_scale": model.scale,
 		"anim": anim,
@@ -284,6 +303,9 @@ func acquire_fighter(id: String, pos: Vector3, yaw: float) -> Dictionary:
 	model.rotation = Vector3(0.0, float(cfg["model_rot_y"]), 0.0)
 	model.scale = chosen["base_model_scale"]
 	model.visible = true
+	chosen["vat_active"] = false
+	if chosen.get("vat_mesh") != null and is_instance_valid(chosen["vat_mesh"]):
+		(chosen["vat_mesh"] as Node3D).visible = false
 
 	sh_mesh.visible = false
 	if sh_mesh.material_override is ShaderMaterial:
@@ -381,10 +403,21 @@ func _create_clone_slot(idx: int) -> Dictionary:
 	aura.position.y = 0.05
 	body.add_child(aura)
 
+	var vat_clone_mi: MeshInstance3D = null
+	var baked_doom := VATBakerScript.get_or_bake_run("doom", path, _pbr, self)
+	vat_clone_mi = VATBakerScript.create_vat_mesh_instance(baked_doom, true, float(idx) * 0.19)
+	if vat_clone_mi != null:
+		vat_clone_mi.position = model.position
+		vat_clone_mi.rotation = model.rotation
+		vat_clone_mi.scale = model.scale
+		body.add_child(vat_clone_mi)
+
 	var slot := {
 		"in_use": false,
 		"body": body,
 		"model": model,
+		"vat_mesh": vat_clone_mi,
+		"vat_active": false,
 		"base_model_y": model.position.y,
 		"base_model_scale": model.scale,
 		"model_rot_y": float(cfg["model_rot_y"]),
@@ -425,6 +458,9 @@ func acquire_clone(start_pos: Vector3, yaw: float, init_scale: float) -> Diction
 	model.rotation = Vector3(0.0, float(chosen["model_rot_y"]), 0.0)
 	model.scale = chosen["base_model_scale"]
 	model.visible = true
+	chosen["vat_active"] = false
+	if chosen.get("vat_mesh") != null and is_instance_valid(chosen["vat_mesh"]):
+		(chosen["vat_mesh"] as Node3D).visible = false
 
 	var anim: AnimationPlayer = chosen["anim"]
 	if anim != null:
