@@ -1,0 +1,1058 @@
+extends Node3D
+
+# DOOM vs EMPRESS REIGN — Native Godot 4.8 Mobile Battle Royale
+# Reuses Blender-optimized GLBs (res://assets/models/doctor_doom.glb & sorceress.glb)
+# with native MultiMesh fireballs/sparks, sky-drop 5s lock, and full signature powers.
+
+const ARENA_RADIUS := 72.0
+const MAX_PROJECTILES := 120
+const MAX_SPARKS := 200
+
+const DOOM_SCENE := "res://assets/models/doctor_doom.glb"
+const EMPRESS_SCENE := "res://assets/models/sorceress.glb"
+
+var _state := "title" # title | playing | ended
+var _selected_char := "doom" # doom | empress
+var _selected_mode := "royale" # royale | duel | practice
+var _elapsed := 0.0
+var _drop_timer := 0.0
+var _last_drop_sec := 0
+var _storm_radius := 76.0
+var _storm_center := Vector2.ZERO
+var _auto_fire := false
+
+# Camera state
+var _cam: Camera3D
+var _cam_yaw := 0.0
+var _cam_pitch := 0.25
+var _cam_follow := Vector3.ZERO
+var _cam_ready := false
+var _shake := 0.0
+var _mouse_captured := false
+
+# Entities
+var _fighters: Array[Dictionary] = []
+var _player: Dictionary = {}
+var _clones: Array[Dictionary] = []
+var _golems: Array[Dictionary] = []
+var _voids: Array[Dictionary] = []
+var _obstacles: Array[Vector3] = [] # x, z, radius
+var _storm_ring: MeshInstance3D
+
+# MultiMesh pooled projectiles & sparks (1 draw call each!)
+var _proj_mm: MultiMesh
+var _proj_data: Array[Dictionary] = []
+var _proj_cursor := 0
+var _spark_mm: MultiMesh
+var _spark_data: Array[Dictionary] = []
+var _spark_cursor := 0
+
+# UI nodes
+var _ui_root: Control
+var _title_panel: Control
+var _hud_panel: Control
+var _end_panel: Control
+var _drop_badge: PanelContainer
+var _drop_label: Label
+var _alive_label: Label
+var _hp_bar: ProgressBar
+var _sh_bar: ProgressBar
+var _banner_label: Label
+var _banner_timer := 0.0
+var _end_label: Label
+var _sig_buttons: Array[Button] = []
+
+func _ready() -> void:
+	_build_environment()
+	_build_arena()
+	_build_multimesh_pools()
+	_build_camera()
+	_build_ui()
+	_show_title()
+
+func _build_environment() -> void:
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.04, 0.06, 0.11)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.55, 0.65, 0.85)
+	env.ambient_light_energy = 0.7
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.07, 0.10, 0.17)
+	env.fog_density = 0.008
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	we.environment = env
+	add_child(we)
+
+	var moon := DirectionalLight3D.new()
+	moon.position = Vector3(36, 72, 32)
+	moon.look_at(Vector3.ZERO, Vector3.UP)
+	moon.light_energy = 1.65
+	moon.light_color = Color(0.92, 0.96, 1.0)
+	moon.shadow_enabled = true
+	add_child(moon)
+
+	var rim := DirectionalLight3D.new()
+	rim.position = Vector3(-48, 28, -40)
+	rim.look_at(Vector3.ZERO, Vector3.UP)
+	rim.light_energy = 0.65
+	rim.light_color = Color(0.18, 0.96, 0.55)
+	add_child(rim)
+
+func _build_arena() -> void:
+	var ground_mat := StandardMaterial3D.new()
+	ground_mat.albedo_color = Color(0.14, 0.18, 0.25)
+	ground_mat.roughness = 0.78
+	ground_mat.metallic = 0.12
+
+	var ground := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = ARENA_RADIUS + 4.0
+	cyl.bottom_radius = ARENA_RADIUS + 10.0
+	cyl.height = 4.0
+	cyl.radial_segments = 48
+	ground.mesh = cyl
+	ground.material_override = ground_mat
+	ground.position.y = -2.0
+	add_child(ground)
+
+	# Glowing central citadel dais ring
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.albedo_color = Color(0.16, 0.96, 0.52)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(0.16, 0.96, 0.52)
+	ring_mat.emission_energy_multiplier = 1.4
+	var center_ring := MeshInstance3D.new()
+	var ct := TorusMesh.new()
+	ct.inner_radius = 9.0
+	ct.outer_radius = 9.45
+	center_ring.mesh = ct
+	center_ring.material_override = ring_mat
+	center_ring.position.y = 0.05
+	add_child(center_ring)
+
+	# Ring of obsidian citadel pillars
+	var pillar_mat := StandardMaterial3D.new()
+	pillar_mat.albedo_color = Color(0.10, 0.12, 0.18)
+	pillar_mat.roughness = 0.45
+	pillar_mat.metallic = 0.55
+	var pmesh := CylinderMesh.new()
+	pmesh.top_radius = 1.9
+	pmesh.bottom_radius = 2.4
+	pmesh.height = 14.0
+	pmesh.radial_segments = 8
+
+	for i in range(10):
+		var a := (float(i) / 10.0) * TAU
+		var r := 28.0 if i % 2 == 0 else 48.0
+		var px := cos(a) * r
+		var pz := sin(a) * r
+		var m := MeshInstance3D.new()
+		m.mesh = pmesh
+		m.material_override = pillar_mat
+		m.position = Vector3(px, 7.0, pz)
+		add_child(m)
+		_obstacles.append(Vector3(px, pz, 2.6))
+
+	# Storm ring wall
+	var storm_mat := StandardMaterial3D.new()
+	storm_mat.albedo_color = Color(0.68, 0.22, 1.0, 0.34)
+	storm_mat.emission_enabled = true
+	storm_mat.emission = Color(0.68, 0.22, 1.0)
+	storm_mat.emission_energy_multiplier = 1.6
+	storm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	storm_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	_storm_ring = MeshInstance3D.new()
+	var scyl := CylinderMesh.new()
+	scyl.top_radius = 1.0
+	scyl.bottom_radius = 1.0
+	scyl.height = 38.0
+	scyl.cap_top = false
+	scyl.cap_bottom = false
+	scyl.radial_segments = 48
+	_storm_ring.mesh = scyl
+	_storm_ring.material_override = storm_mat
+	_storm_ring.position.y = 19.0
+	add_child(_storm_ring)
+
+func _build_multimesh_pools() -> void:
+	# 1. Native MultiMesh Fireballs (1 draw call for all 120 fireballs!)
+	var p_mmi := MultiMeshInstance3D.new()
+	_proj_mm = MultiMesh.new()
+	_proj_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_proj_mm.use_colors = true
+	_proj_mm.instance_count = MAX_PROJECTILES
+	var psph := SphereMesh.new()
+	psph.radius = 0.45
+	psph.height = 0.9
+	psph.radial_segments = 10
+	psph.rings = 6
+	var pmat := StandardMaterial3D.new()
+	pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pmat.vertex_color_use_as_albedo = true
+	psph.material = pmat
+	_proj_mm.mesh = psph
+	p_mmi.multimesh = _proj_mm
+	add_child(p_mmi)
+
+	var hidden := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -100, 0))
+	for i in range(MAX_PROJECTILES):
+		_proj_mm.set_instance_transform(i, hidden)
+		_proj_mm.set_instance_color(i, Color.WHITE)
+		_proj_data.append({"active": false, "pos": Vector3.ZERO, "vel": Vector3.ZERO, "life": 0.0, "dmg": 18.0, "radius": 0.45, "splash": 0.0, "owner": null, "color": Color.WHITE})
+
+	# 2. Native MultiMesh Sparks (1 draw call for all 200 sparks!)
+	var s_mmi := MultiMeshInstance3D.new()
+	_spark_mm = MultiMesh.new()
+	_spark_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_spark_mm.use_colors = true
+	_spark_mm.instance_count = MAX_SPARKS
+	var sbox := BoxMesh.new()
+	sbox.size = Vector3(0.24, 0.24, 0.24)
+	var smat := StandardMaterial3D.new()
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.vertex_color_use_as_albedo = true
+	sbox.material = smat
+	_spark_mm.mesh = sbox
+	s_mmi.multimesh = _spark_mm
+	add_child(s_mmi)
+
+	for i in range(MAX_SPARKS):
+		_spark_mm.set_instance_transform(i, hidden)
+		_spark_mm.set_instance_color(i, Color.WHITE)
+		_spark_data.append({"active": false, "pos": Vector3.ZERO, "vel": Vector3.ZERO, "life": 0.0, "max_life": 0.35})
+
+func _build_camera() -> void:
+	_cam = Camera3D.new()
+	_cam.fov = 62.0
+	_cam.far = 280.0
+	add_child(_cam)
+	_cam.current = true
+
+func _build_ui() -> void:
+	var cl := CanvasLayer.new()
+	add_child(cl)
+	_ui_root = Control.new()
+	_ui_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cl.add_child(_ui_root)
+
+	# --- Title Screen ---
+	_title_panel = PanelContainer.new()
+	_title_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_title_panel.custom_minimum_size = Vector2(460, 290)
+	_title_panel.position = Vector2(-230, -145)
+	_ui_root.add_child(_title_panel)
+
+	var tv := VBoxContainer.new()
+	tv.add_theme_constant_override("separation", 12)
+	_title_panel.add_child(tv)
+
+	var title := Label.new()
+	title.text = "DOOM vs EMPRESS REIGN\nGodot 4.8 Mobile Edition"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 24)
+	tv.add_child(title)
+
+	var char_row := HBoxContainer.new()
+	char_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	char_row.add_theme_constant_override("separation", 12)
+	tv.add_child(char_row)
+
+	var btn_doom := Button.new()
+	btn_doom.text = "DOCTOR DOOM"
+	btn_doom.pressed.connect(func(): _selected_char = "doom"; _show_banner("SELECTED: DOCTOR DOOM", 1.0))
+	char_row.add_child(btn_doom)
+
+	var btn_emp := Button.new()
+	btn_emp.text = "EMPRESS REIGN"
+	btn_emp.pressed.connect(func(): _selected_char = "empress"; _show_banner("SELECTED: EMPRESS REIGN", 1.0))
+	char_row.add_child(btn_emp)
+
+	var mode_row := HBoxContainer.new()
+	mode_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	mode_row.add_theme_constant_override("separation", 8)
+	tv.add_child(mode_row)
+	for m in ["royale", "duel", "practice"]:
+		var mb := Button.new()
+		mb.text = m.to_upper()
+		var mode_val: String = m
+		mb.pressed.connect(func(): _selected_mode = mode_val; _show_banner("MODE: " + mode_val.to_upper(), 0.9))
+		mode_row.add_child(mb)
+
+	var play_btn := Button.new()
+	play_btn.text = "ENTER THE ARENA"
+	play_btn.custom_minimum_size = Vector2(220, 44)
+	play_btn.pressed.connect(_start_match)
+	tv.add_child(play_btn)
+
+	# --- In-Game HUD ---
+	_hud_panel = Control.new()
+	_hud_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(_hud_panel)
+
+	_alive_label = Label.new()
+	_alive_label.position = Vector2(24, 18)
+	_alive_label.add_theme_font_size_override("font_size", 20)
+	_hud_panel.add_child(_alive_label)
+
+	_hp_bar = ProgressBar.new()
+	_hp_bar.position = Vector2(24, 50)
+	_hp_bar.size = Vector2(220, 20)
+	_hp_bar.max_value = 160
+	_hud_panel.add_child(_hp_bar)
+
+	_sh_bar = ProgressBar.new()
+	_sh_bar.position = Vector2(24, 74)
+	_sh_bar.size = Vector2(220, 14)
+	_sh_bar.max_value = 115
+	_hud_panel.add_child(_sh_bar)
+
+	_drop_badge = PanelContainer.new()
+	_drop_badge.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_drop_badge.position = Vector2(-170, 20)
+	_drop_badge.custom_minimum_size = Vector2(340, 52)
+	_drop_label = Label.new()
+	_drop_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_drop_label.text = "DROPPING IN 5\nLOOK AROUND • POWERS LOCKED"
+	_drop_badge.add_child(_drop_label)
+	_hud_panel.add_child(_drop_badge)
+
+	# Signature Power Buttons (Bottom Center)
+	var sig_row := HBoxContainer.new()
+	sig_row.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	sig_row.position = Vector2(-280, -64)
+	sig_row.add_theme_constant_override("separation", 8)
+	_hud_panel.add_child(sig_row)
+	for i in range(5):
+		var sb := Button.new()
+		sb.custom_minimum_size = Vector2(104, 42)
+		var idx := i
+		sb.pressed.connect(func(): _trigger_signature(idx))
+		sig_row.add_child(sb)
+		_sig_buttons.append(sb)
+
+	# Banner
+	_banner_label = Label.new()
+	_banner_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_banner_label.position = Vector2(-240, 96)
+	_banner_label.custom_minimum_size = Vector2(480, 32)
+	_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner_label.add_theme_font_size_override("font_size", 20)
+	_ui_root.add_child(_banner_label)
+
+	# End screen
+	_end_panel = PanelContainer.new()
+	_end_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_end_panel.custom_minimum_size = Vector2(340, 140)
+	_end_panel.position = Vector2(-170, -70)
+	var ev := VBoxContainer.new()
+	ev.alignment = BoxContainer.ALIGNMENT_CENTER
+	ev.add_theme_constant_override("separation", 12)
+	_end_panel.add_child(ev)
+	_end_label = Label.new()
+	_end_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_end_label.add_theme_font_size_override("font_size", 22)
+	ev.add_child(_end_label)
+	var replay := Button.new()
+	replay.text = "PLAY AGAIN"
+	replay.pressed.connect(_show_title)
+	ev.add_child(replay)
+	_ui_root.add_child(_end_panel)
+
+func _show_title() -> void:
+	_clear_match()
+	_state = "title"
+	_title_panel.visible = true
+	_hud_panel.visible = false
+	_end_panel.visible = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_mouse_captured = false
+
+func _clear_match() -> void:
+	for f in _fighters:
+		if is_instance_valid(f.root): f.root.queue_free()
+	_fighters.clear()
+	for c in _clones:
+		if is_instance_valid(c.root): c.root.queue_free()
+	_clones.clear()
+	for g in _golems:
+		if is_instance_valid(g.root): g.root.queue_free()
+	_golems.clear()
+	for v in _voids:
+		if is_instance_valid(v.root): v.root.queue_free()
+	_voids.clear()
+	_player = {}
+	_drop_timer = 0.0
+	_drop_badge.visible = false
+	_storm_radius = ARENA_RADIUS + 4.0
+	_cam_ready = false
+	var hidden := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -100, 0))
+	for i in range(MAX_PROJECTILES):
+		_proj_data[i].active = false
+		_proj_mm.set_instance_transform(i, hidden)
+	for i in range(MAX_SPARKS):
+		_spark_data[i].active = false
+		_spark_mm.set_instance_transform(i, hidden)
+
+func _spawn_fighter(id: String, name_str: String, is_player: bool, pos: Vector3, yaw: float, sky_drop: bool) -> Dictionary:
+	var root := Node3D.new()
+	root.position = pos
+	root.rotation.y = yaw
+	add_child(root)
+
+	var path := DOOM_SCENE if id == "doom" else EMPRESS_SCENE
+	var res := load(path) as PackedScene
+	var model: Node3D
+	var anim: AnimationPlayer = null
+	if res:
+		model = res.instantiate()
+		model.rotation.y = PI # align Blender +Z forward with Godot -Z forward
+		root.add_child(model)
+		anim = _find_anim_player(model)
+		if anim and anim.has_animation("Idle"):
+			anim.play("Idle")
+	else:
+		model = MeshInstance3D.new()
+		var cap := CapsuleMesh.new()
+		(model as MeshInstance3D).mesh = cap
+		model.position.y = 1.0
+		root.add_child(model)
+
+	# Hex-style translucent shield sphere
+	var sh_mesh := MeshInstance3D.new()
+	var sh_sph := SphereMesh.new()
+	sh_sph.radius = 1.55
+	sh_sph.height = 3.1
+	var sh_mat := StandardMaterial3D.new()
+	sh_mat.albedo_color = Color(0.15, 0.96, 0.52, 0.25) if id == "doom" else Color(0.78, 0.48, 1.0, 0.25)
+	sh_mat.emission_enabled = true
+	sh_mat.emission = Color(0.15, 0.96, 0.52) if id == "doom" else Color(0.78, 0.48, 1.0)
+	sh_mat.emission_energy_multiplier = 1.2
+	sh_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sh_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sh_mesh.mesh = sh_sph
+	sh_mesh.material_override = sh_mat
+	sh_mesh.position.y = 1.15
+	sh_mesh.visible = false
+	root.add_child(sh_mesh)
+
+	var f := {
+		"id": id,
+		"name": name_str,
+		"is_player": is_player,
+		"root": root,
+		"model": model,
+		"anim": anim,
+		"shield_mesh": sh_mesh,
+		"pos": pos,
+		"vel": Vector3.ZERO,
+		"yaw": yaw,
+		"hp": 160.0 if id == "doom" else 145.0,
+		"max_hp": 160.0 if id == "doom" else 145.0,
+		"shield": 100.0 if id == "doom" else 115.0,
+		"max_shield": 100.0 if id == "doom" else 115.0,
+		"alive": true,
+		"sky_dropping": sky_drop,
+		"fly_timer": 0.0,
+		"dim_timer": 0.0,
+		"shield_timer": 0.0,
+		"inf_shield_timer": 0.0,
+		"revive_available": id == "empress",
+		"primary_cd": 0.0,
+		"heavy_cd": 0.0,
+		"ult_cd": 0.0,
+		"sig_cds": [0.0, 0.0, 0.0, 0.0, 0.0],
+		"anim_lock": 0.0,
+		"ai_strafe": 1.0 if randf() > 0.5 else -1.0,
+		"ai_timer": randf_range(1.0, 2.5)
+	}
+	_fighters.append(f)
+	return f
+
+func _find_anim_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node
+	for ch in node.get_children():
+		var found := _find_anim_player(ch)
+		if found:
+			return found
+	return null
+
+func _start_match() -> void:
+	_clear_match()
+	_state = "playing"
+	_title_panel.visible = false
+	_hud_panel.visible = true
+	_end_panel.visible = false
+	_storm_radius = ARENA_RADIUS + 4.0
+
+	var rival := "empress" if _selected_char == "doom" else "doom"
+	var is_royale := _selected_mode == "royale"
+
+	if _selected_mode == "practice":
+		_player = _spawn_fighter(_selected_char, _selected_char.to_upper(), true, Vector3(0, 0, 12), 0.0, false)
+	elif _selected_mode == "duel":
+		_player = _spawn_fighter(_selected_char, _selected_char.to_upper(), true, Vector3(-16, 0, 0), -PI * 0.5, false)
+		_spawn_fighter(rival, rival.to_upper(), false, Vector3(16, 0, 0), PI * 0.5, false)
+	else:
+		# Battle Royale Sky-Drop with 5s look-around & weapons lock!
+		var roster := [_selected_char, rival, "doom", "empress"]
+		var count := roster.size()
+		for i in range(count):
+			var a := (float(i) / float(count)) * TAU
+			var px := cos(a) * 44.0
+			var pz := sin(a) * 44.0
+			var dy := 44.0 if i == 0 else randf_range(38.0, 50.0)
+			var yaw := atan2(px, pz)
+			var f := _spawn_fighter(roster[i], roster[i].to_upper() + ("" if i < 2 else " %d" % i), i == 0, Vector3(px, dy, pz), yaw, true)
+			if i == 0:
+				_player = f
+				_cam_yaw = yaw
+		_drop_timer = 5.0
+		_last_drop_sec = 5
+		_drop_badge.visible = true
+		_show_banner("SKY DROP — 5 SECONDS TO LOOK AROUND!", 1.8)
+
+	_update_sig_labels()
+	if not DisplayServer.is_touchscreen_available():
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		_mouse_captured = true
+
+func _update_sig_labels() -> void:
+	if _player.is_empty(): return
+	var names := ["1 VOID", "2 SWAP", "3 FIRE", "4 CLONE", "5 INF"] if _player.id == "doom" else ["1 DIM", "2 FLY", "3 GOLEM", "4 FIRE", "5 REVIVE"]
+	for i in range(5):
+		_sig_buttons[i].text = names[i]
+
+func _input(event: InputEvent) -> void:
+	if _state != "playing": return
+	if event is InputEventMouseMotion and _mouse_captured:
+		_cam_yaw -= event.relative.x * 0.0032
+		_cam_pitch = clamp(_cam_pitch + event.relative.y * 0.0028, -0.35, 0.95)
+	elif event is InputEventMouseButton and event.pressed:
+		if not _mouse_captured and not DisplayServer.is_touchscreen_available():
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			_mouse_captured = true
+		elif event.button_index == MOUSE_BUTTON_LEFT:
+			_try_primary(_player)
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			_try_heavy(_player)
+	elif event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_ESCAPE:
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+				_mouse_captured = false
+			KEY_1: _trigger_signature(0)
+			KEY_2: _trigger_signature(1)
+			KEY_3: _trigger_signature(2)
+			KEY_4: _trigger_signature(3)
+			KEY_5: _trigger_signature(4)
+			KEY_E: _try_heavy(_player)
+			KEY_Q: _try_ult(_player)
+			KEY_Z:
+				_auto_fire = not _auto_fire
+				_show_banner("AUTO-FIRE: %s" % ("ON" if _auto_fire else "OFF"), 1.0)
+			KEY_R:
+				if _selected_mode == "practice" and not _player.is_empty():
+					_player.hp = _player.max_hp
+					_player.shield = _player.max_shield
+					for i in range(5): _player.sig_cds[i] = 0.0
+
+func _process(delta: float) -> void:
+	var dt := minf(delta, 0.05)
+	_elapsed += dt
+
+	if _banner_timer > 0.0:
+		_banner_timer -= dt
+		if _banner_timer <= 0.0: _banner_label.text = ""
+
+	if _state == "title":
+		var a := _elapsed * 0.25
+		_cam.position = Vector3(sin(a) * 16.0, 6.5, cos(a) * 16.0)
+		_cam.look_at(Vector3(0, 1.5, 0), Vector3.UP)
+		return
+
+	if _state != "playing": return
+
+	# 5s sky-drop lock countdown
+	if _drop_timer > 0.0:
+		_drop_timer = maxf(0.0, _drop_timer - dt)
+		var sec := int(ceil(_drop_timer))
+		if sec != _last_drop_sec and sec > 0:
+			_last_drop_sec = sec
+		_drop_label.text = "DROPPING IN %d\nLOOK AROUND • POWERS LOCKED" % max(1, sec)
+		if _drop_timer <= 0.0:
+			_drop_badge.visible = false
+			_show_banner("ARENA LIVE — FIGHT!", 1.6)
+
+	# Storm shrink
+	if _selected_mode != "practice":
+		_storm_radius = maxf(12.0, _storm_radius - dt * (1.2 if _selected_mode == "duel" else 0.7))
+		_storm_ring.scale = Vector3(_storm_radius, 1.0, _storm_radius)
+
+	_update_player(dt)
+	_update_fighters(dt)
+	_update_voids(dt)
+	_update_clones_and_golems(dt)
+	_update_projectiles(dt)
+	_update_sparks(dt)
+	_update_camera(dt)
+	_update_hud()
+
+func _update_player(dt: float) -> void:
+	if _player.is_empty() or not _player.alive: return
+	var move := Vector3.ZERO
+	var fwd := Vector3(-sin(_cam_yaw), 0, -cos(_cam_yaw))
+	var right := Vector3(cos(_cam_yaw), 0, -sin(_cam_yaw))
+	if Input.is_key_pressed(KEY_W): move += fwd
+	if Input.is_key_pressed(KEY_S): move -= fwd
+	if Input.is_key_pressed(KEY_D): move += right
+	if Input.is_key_pressed(KEY_A): move -= right
+	if move.length_squared() > 0.001:
+		move = move.normalized()
+	var spd := 15.5 if _player.fly_timer > 0.0 else 12.8
+	_player.vel.x = lerp(_player.vel.x, move.x * spd, minf(1.0, dt * 11.0))
+	_player.vel.z = lerp(_player.vel.z, move.z * spd, minf(1.0, dt * 11.0))
+	if Input.is_key_pressed(KEY_SPACE) and _player.pos.y <= 0.1 and _player.fly_timer <= 0.0:
+		_player.vel.y = 10.5
+	elif _player.fly_timer > 0.0:
+		_player.vel.y = 8.0 if Input.is_key_pressed(KEY_SPACE) else (-8.0 if Input.is_key_pressed(KEY_CTRL) else (6.0 - _player.pos.y) * 2.5)
+	_player.yaw = _cam_yaw
+
+	if _drop_timer <= 0.0 and _auto_fire and _player.primary_cd <= 0.0:
+		_try_primary(_player)
+
+func _update_fighters(dt: float) -> void:
+	var alive_players := 0
+	for f in _fighters:
+		if not f.alive: continue
+		alive_players += 1
+		f.primary_cd = maxf(0.0, f.primary_cd - dt)
+		f.heavy_cd = maxf(0.0, f.heavy_cd - dt)
+		f.ult_cd = maxf(0.0, f.ult_cd - dt)
+		f.fly_timer = maxf(0.0, f.fly_timer - dt)
+		f.dim_timer = maxf(0.0, f.dim_timer - dt)
+		f.shield_timer = maxf(0.0, f.shield_timer - dt)
+		f.inf_shield_timer = maxf(0.0, f.inf_shield_timer - dt)
+		if f.inf_shield_timer > 0.0: f.shield = f.max_shield
+		for i in range(5): f.sig_cds[i] = maxf(0.0, f.sig_cds[i] - dt)
+
+		# Enemy inside active Void breaks Mirror Dimension immediately (0 dmg!)
+		if f.dim_timer > 0.0 and _inside_enemy_void(f):
+			f.dim_timer = 0.0
+			_spawn_burst(f.pos + Vector3(0, 1.3, 0), Color(0.85, 0.35, 1.0), 18)
+			_show_banner("MIRROR DIMENSION SHATTERED BY VOID!", 1.6)
+
+		if not f.is_player:
+			_update_ai(f, dt)
+
+		if f.sky_dropping:
+			f.vel.y = -9.6
+		elif f.fly_timer <= 0.0:
+			f.vel.y -= 26.0 * dt
+
+		f.pos += f.vel * dt
+		if f.pos.y <= 0.0:
+			f.pos.y = 0.0
+			f.vel.y = 0.0
+			if f.sky_dropping:
+				f.sky_dropping = false
+				_spawn_burst(f.pos + Vector3(0, 0.2, 0), Color(0.75, 0.85, 1.0), 10)
+				if f.is_player: _shake = 0.25
+
+		f.pos = _resolve_arena(f.pos, 1.0)
+		f.root.position = f.pos
+		f.root.rotation.y = f.yaw
+		f.root.visible = f.is_player or f.dim_timer <= 0.0
+		f.shield_mesh.visible = f.root.visible and (f.shield_timer > 0.0 or f.inf_shield_timer > 0.0)
+
+		# Multi-clip animation switcher
+		if f.anim:
+			if f.anim_lock > 0.0:
+				f.anim_lock -= dt
+			else:
+				var hspd := Vector2(f.vel.x, f.vel.z).length()
+				var target := "Idle"
+				if f.fly_timer > 0.0 and f.anim.has_animation("Fly_Hover"): target = "Fly_Hover"
+				elif (f.sky_dropping or f.pos.y > 0.35) and f.anim.has_animation("Jump"): target = "Jump"
+				elif hspd >= 7.8 and f.anim.has_animation("Run"): target = "Run"
+				elif hspd >= 1.0 and f.anim.has_animation("Walk"): target = "Walk"
+				if f.anim.current_animation != target and f.anim.has_animation(target):
+					f.anim.play(target, 0.16)
+
+		# Storm damage
+		if _selected_mode != "practice" and Vector2(f.pos.x, f.pos.z).length() > _storm_radius:
+			_apply_damage(f, 8.0 * dt, null, true)
+
+func _update_ai(f: Dictionary, dt: float) -> void:
+	f.ai_timer -= dt
+	if f.ai_timer <= 0.0:
+		f.ai_timer = randf_range(1.2, 2.6)
+		if randf() < 0.45: f.ai_strafe *= -1.0
+
+	var target: Dictionary = {}
+	var best := INF
+	for o in _fighters:
+		if not o.alive or o == f or o.dim_timer > 0.0: continue
+		var d: float = f.pos.distance_to(o.pos)
+		if d < best:
+			best = d
+			target = o
+	if target.is_empty(): return
+
+	var to_t: Vector3 = target.pos - f.pos
+	to_t.y = 0.0
+	var dist: float = to_t.length()
+	if dist > 0.01:
+		var dir: Vector3 = to_t / dist
+		var perp: Vector3 = Vector3(-dir.z, 0, dir.x) * f.ai_strafe
+		var desired: Vector3 = (dir * (1.0 if dist > 18.0 else (-0.7 if dist < 9.0 else 0.0)) + perp * 0.85).normalized()
+		f.vel.x = lerp(f.vel.x, desired.x * 8.6, minf(1.0, dt * 7.0))
+		f.vel.z = lerp(f.vel.z, desired.z * 8.6, minf(1.0, dt * 7.0))
+		f.yaw = lerp_angle(f.yaw, atan2(-dir.x, -dir.z), minf(1.0, dt * 7.0))
+
+	if _drop_timer > 0.0: return
+	if dist < 44.0 and f.primary_cd <= 0.0 and randf() < 0.05:
+		_try_primary(f)
+	if dist < 32.0 and f.heavy_cd <= 0.0 and randf() < 0.02:
+		_try_heavy(f)
+	if dist < 36.0 and randf() < 0.009:
+		_trigger_signature_for(f, randi() % 4)
+
+func _try_primary(f: Dictionary) -> void:
+	if _drop_timer > 0.0 or f.is_empty() or not f.alive or f.primary_cd > 0.0: return
+	f.primary_cd = 0.24 if f.id == "doom" else 0.22
+	var dir := -_cam.global_transform.basis.z.normalized() if f.is_player else Vector3(-sin(f.yaw), 0, -cos(f.yaw))
+	var col := Color(0.15, 0.96, 0.52) if f.id == "doom" else Color(0.78, 0.48, 1.0)
+	_spawn_projectile(f.pos + Vector3(0, 1.5, 0) + dir * 1.2, dir * 56.0, 16.0, 0.42, 0.0, col, f)
+	_play_one_shot(f, "Attack_Primary", 0.35)
+
+func _try_heavy(f: Dictionary) -> void:
+	if _drop_timer > 0.0 or f.is_empty() or not f.alive or f.heavy_cd > 0.0: return
+	f.heavy_cd = 3.8
+	var dir := -_cam.global_transform.basis.z.normalized() if f.is_player else Vector3(-sin(f.yaw), 0, -cos(f.yaw))
+	var col := Color(0.35, 1.0, 0.62) if f.id == "doom" else Color(1.0, 0.82, 0.40)
+	_spawn_projectile(f.pos + Vector3(0, 1.5, 0) + dir * 1.4, dir * 42.0, 38.0, 0.78, 6.5, col, f)
+	_play_one_shot(f, "Attack_Heavy", 0.55)
+	if f.is_player: _shake = 0.22
+
+func _try_ult(f: Dictionary) -> void:
+	if _drop_timer > 0.0 or f.is_empty() or not f.alive or f.ult_cd > 0.0: return
+	f.ult_cd = 16.0
+	var col := Color(0.15, 0.96, 0.52) if f.id == "doom" else Color(0.78, 0.48, 1.0)
+	for i in range(12):
+		var a := (float(i) / 12.0) * TAU
+		var d := Vector3(cos(a), 0, sin(a))
+		_spawn_projectile(f.pos + Vector3(0, 1.4, 0), d * 40.0, 32.0, 0.62, 5.0, col, f)
+	_spawn_burst(f.pos + Vector3(0, 1.2, 0), col, 24)
+	_play_one_shot(f, "Attack_Ult", 0.75)
+	if f.is_player:
+		_shake = 0.45
+		_show_banner("DOOMSDAY CATACLYSM!" if f.id == "doom" else "EMPRESS REIGN'S DOMINION!", 1.5)
+
+func _trigger_signature(idx: int) -> void:
+	_trigger_signature_for(_player, idx)
+
+func _trigger_signature_for(f: Dictionary, idx: int) -> void:
+	if _drop_timer > 0.0 or f.is_empty() or not f.alive: return
+	if f.sig_cds[idx] > 0.0: return
+	if f.id == "doom":
+		match idx:
+			0: # VOID (-60 dmg, knockback, 20s CD)
+				f.sig_cds[0] = 20.0
+				_spawn_void(f, f.pos, 9.5, 6.5)
+				for o in _fighters:
+					if not o.alive or o == f: continue
+					var d: float = o.pos.distance_to(f.pos)
+					if d <= 9.5:
+						if o.dim_timer > 0.0:
+							o.dim_timer = 0.0
+							_show_banner("MIRROR DIMENSION SHATTERED BY VOID!", 1.6)
+						else:
+							_apply_damage(o, 60.0, f, false)
+							var push: Vector3 = (o.pos - f.pos).normalized()
+							o.vel += Vector3(push.x * 20.0, 7.5, push.z * 20.0)
+				_show_banner("%s: NULL-VOID PULSE (-60)!" % f.name, 1.4)
+			1: # SWAP (living only, opposite camera lock)
+				f.sig_cds[1] = 8.0
+				for o in _fighters:
+					if o.alive and o != f and o.dim_timer <= 0.0:
+						var old_p: Vector3 = f.pos
+						f.pos = o.pos
+						o.pos = old_p
+						var lock_yaw := atan2(-(old_p.x - f.pos.x), -(old_p.z - f.pos.z))
+						f.yaw = lock_yaw
+						if f.is_player: _cam_yaw = lock_yaw; _cam_ready = false
+						_spawn_burst(f.pos + Vector3(0, 1.2, 0), Color(0.15, 0.96, 0.52), 14)
+						break
+			2: # FIREBALL x3
+				f.sig_cds[2] = 5.0
+				var base := -_cam.global_transform.basis.z.normalized() if f.is_player else Vector3(-sin(f.yaw), 0, -cos(f.yaw))
+				for k in [-1, 0, 1]:
+					var d := base.rotated(Vector3.UP, k * 0.22)
+					_spawn_projectile(f.pos + Vector3(0, 1.5, 0), d * 48.0, 34.0, 0.65, 6.0, Color(0.3, 1.0, 0.6), f)
+			3: # CLONE (never counted as player!)
+				f.sig_cds[3] = 18.0
+				if _clones.size() < 4:
+					_spawn_minion(_clones, f, Color(0.0, 1.0, 0.65), 1.0)
+					_show_banner("DOOMBOT CLONE DEPLOYED!", 1.2)
+			4: # INFINITE SHIELD
+				f.sig_cds[4] = 18.0
+				f.inf_shield_timer = 7.0
+				f.shield = f.max_shield
+				_show_banner("INFINITE SHIELD ACTIVE!", 1.3)
+	else:
+		match idx:
+			0: # MIRROR DIMENSION (invisible & immune!)
+				f.sig_cds[0] = 12.0
+				f.dim_timer = 6.0
+				if _inside_enemy_void(f):
+					f.dim_timer = 0.0
+					_show_banner("MIRROR DIMENSION SHATTERED BY VOID!", 1.6)
+				else:
+					_show_banner("MIRROR DIMENSION — INVISIBLE & UNHITTABLE!", 1.5)
+			1: # ROYAL FLIGHT
+				f.sig_cds[1] = 10.0
+				f.fly_timer = 0.0 if f.fly_timer > 0.0 else 7.0
+			2: # STONE GOLEMS
+				f.sig_cds[2] = 16.0
+				if _golems.size() < 4:
+					_spawn_minion(_golems, f, Color(0.75, 0.55, 1.0), 1.3)
+					_show_banner("STONE GOLEM SUMMONED!", 1.2)
+			3: # FIREBALL x5
+				f.sig_cds[3] = 5.5
+				var base := -_cam.global_transform.basis.z.normalized() if f.is_player else Vector3(-sin(f.yaw), 0, -cos(f.yaw))
+				for k in [-2, -1, 0, 1, 2]:
+					var d := base.rotated(Vector3.UP, k * 0.16)
+					_spawn_projectile(f.pos + Vector3(0, 1.5, 0), d * 54.0, 26.0, 0.52, 4.5, Color(1.0, 0.82, 0.4), f)
+
+func _spawn_void(owner: Dictionary, pos: Vector3, radius: float, life: float) -> void:
+	var m := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = radius
+	sph.height = radius * 2.0
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.12, 0.92, 0.52, 0.28)
+	mat.emission_enabled = true
+	mat.emission = Color(0.15, 0.96, 0.52)
+	mat.emission_energy_multiplier = 1.1
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.mesh = sph
+	m.material_override = mat
+	m.position = Vector3(pos.x, 0.0, pos.z)
+	add_child(m)
+	_voids.append({"root": m, "owner": owner, "pos": pos, "radius": radius, "life": life})
+
+func _inside_enemy_void(f: Dictionary) -> bool:
+	for v in _voids:
+		if v.owner != f and Vector2(f.pos.x - v.pos.x, f.pos.z - v.pos.z).length() <= v.radius:
+			return true
+	return false
+
+func _spawn_minion(pool: Array[Dictionary], owner: Dictionary, col: Color, sc: float) -> void:
+	var m := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.95 * sc, 1.85 * sc, 0.7 * sc)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.emission_enabled = true
+	mat.emission = col
+	mat.emission_energy_multiplier = 0.7
+	m.mesh = bm
+	m.material_override = mat
+	var p: Vector3 = owner.pos + Vector3(randf_range(-3.5, 3.5), 0.9 * sc, randf_range(-3.5, 3.5))
+	m.position = p
+	add_child(m)
+	pool.append({"root": m, "owner": owner, "pos": p, "hp": 100.0, "life": 18.0, "cd": 0.6})
+
+func _update_voids(dt: float) -> void:
+	for i in range(_voids.size() - 1, -1, -1):
+		var v := _voids[i]
+		v.life -= dt
+		if v.life <= 0.0:
+			v.root.queue_free()
+			_voids.remove_at(i)
+		elif v.owner.alive and Vector2(v.owner.pos.x - v.pos.x, v.owner.pos.z - v.pos.z).length() <= v.radius:
+			v.owner.hp = minf(v.owner.max_hp, v.owner.hp + 12.0 * dt)
+
+func _update_clones_and_golems(dt: float) -> void:
+	for pool in [_clones, _golems]:
+		for i in range(pool.size() - 1, -1, -1):
+			var u: Dictionary = pool[i]
+			u.life -= dt
+			u.cd -= dt
+			if u.hp <= 0.0 or u.life <= 0.0 or not u.owner.alive:
+				u.root.queue_free()
+				pool.remove_at(i)
+				continue
+			for o in _fighters:
+				if o.alive and o != u.owner and o.dim_timer <= 0.0:
+					if u.cd <= 0.0 and u.pos.distance_to(o.pos) < 42.0:
+						u.cd = 1.25
+						var d: Vector3 = (o.pos + Vector3(0, 1.3, 0) - u.pos).normalized()
+						_spawn_projectile(u.pos + Vector3(0, 0.7, 0), d * 48.0, 14.0, 0.36, 0.0, Color(0.85, 0.45, 1.0), u.owner)
+					break
+
+func _spawn_projectile(pos: Vector3, vel: Vector3, dmg: float, radius: float, splash: float, col: Color, owner: Dictionary) -> void:
+	var idx := _proj_cursor
+	_proj_cursor = (_proj_cursor + 1) % MAX_PROJECTILES
+	var p := _proj_data[idx]
+	p.active = true
+	p.pos = pos
+	p.vel = vel
+	p.dmg = dmg
+	p.radius = radius
+	p.splash = splash
+	p.life = 2.4
+	p.owner = owner
+	p.color = col
+	_proj_mm.set_instance_color(idx, col)
+
+func _update_projectiles(dt: float) -> void:
+	var hidden := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -100, 0))
+	for i in range(MAX_PROJECTILES):
+		var p := _proj_data[i]
+		if not p.active: continue
+		p.life -= dt
+		p.pos += p.vel * dt
+		var hit: bool = p.life <= 0.0 or p.pos.y <= 0.0
+		if not hit:
+			for f in _fighters:
+				if not f.alive or f == p.owner or f.dim_timer > 0.0: continue
+				if f.pos.distance_to(Vector3(p.pos.x, f.pos.y, p.pos.z)) < 1.3 + p.radius and absf(p.pos.y - (f.pos.y + 1.2)) < 1.8:
+					_apply_damage(f, p.dmg, p.owner, false)
+					hit = true
+					break
+		if hit:
+			if p.splash > 0.0:
+				for f in _fighters:
+					if f.alive and f != p.owner and f.dim_timer <= 0.0 and f.pos.distance_to(p.pos) <= p.splash:
+						_apply_damage(f, p.dmg * 0.5, p.owner, false)
+			_spawn_burst(p.pos, p.color, 10)
+			p.active = false
+			_proj_mm.set_instance_transform(i, hidden)
+		else:
+			_proj_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * (p.radius / 0.45)), p.pos))
+
+func _spawn_burst(pos: Vector3, col: Color, count: int) -> void:
+	for _i in range(count):
+		var idx := _spark_cursor
+		_spark_cursor = (_spark_cursor + 1) % MAX_SPARKS
+		var s := _spark_data[idx]
+		s.active = true
+		s.pos = pos
+		s.vel = Vector3(randf_range(-12, 12), randf_range(2, 14), randf_range(-12, 12))
+		s.life = randf_range(0.22, 0.45)
+		s.max_life = s.life
+		_spark_mm.set_instance_color(idx, col)
+
+func _update_sparks(dt: float) -> void:
+	var hidden := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -100, 0))
+	for i in range(MAX_SPARKS):
+		var s := _spark_data[i]
+		if not s.active: continue
+		s.life -= dt
+		if s.life <= 0.0:
+			s.active = false
+			_spark_mm.set_instance_transform(i, hidden)
+		else:
+			s.vel.y -= 24.0 * dt
+			s.pos += s.vel * dt
+			var sc: float = s.life / s.max_life
+			_spark_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * sc), s.pos))
+
+func _apply_damage(victim: Dictionary, amount: float, attacker, from_storm: bool) -> void:
+	if not victim.alive or victim.dim_timer > 0.0: return
+	if victim.inf_shield_timer > 0.0 and not from_storm:
+		victim.shield = victim.max_shield
+		return
+	var rem := amount
+	if victim.shield > 0.0 and not from_storm:
+		var ab := minf(victim.shield, rem)
+		victim.shield -= ab
+		rem -= ab
+	victim.hp = maxf(0.0, victim.hp - rem)
+	if victim.hp <= 0.0:
+		if victim.revive_available:
+			victim.revive_available = false
+			victim.hp = victim.max_hp
+			victim.shield = victim.max_shield
+			_spawn_burst(victim.pos + Vector3(0, 1.5, 0), Color(1.0, 0.85, 0.3), 24)
+			_show_banner("%s REVIVED!" % victim.name, 1.8)
+			return
+		victim.alive = false
+		victim.root.visible = false
+		var alive := _fighters.filter(func(f): return f.alive)
+		if victim.is_player:
+			_end_match("DEFEAT — #%d" % (alive.size() + 1))
+		elif alive.size() == 1 and alive[0].is_player:
+			_end_match("VICTORY — #1!")
+
+func _end_match(msg: String) -> void:
+	_state = "ended"
+	_end_label.text = msg
+	_end_panel.visible = true
+	_hud_panel.visible = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_mouse_captured = false
+
+func _play_one_shot(f: Dictionary, clip: String, dur: float) -> void:
+	if f.anim and f.anim.has_animation(clip):
+		f.anim.play(clip, 0.08)
+		f.anim_lock = dur
+
+func _resolve_arena(pos: Vector3, r: float) -> Vector3:
+	var p := pos
+	var d := Vector2(p.x, p.z).length()
+	if d > ARENA_RADIUS - r:
+		var s := (ARENA_RADIUS - r) / d
+		p.x *= s
+		p.z *= s
+	for ob in _obstacles:
+		var dx := p.x - ob.x
+		var dz := p.z - ob.y
+		var dist := Vector2(dx, dz).length()
+		var min_d := ob.z + r
+		if dist < min_d and dist > 0.001:
+			p.x = ob.x + (dx / dist) * min_d
+			p.z = ob.y + (dz / dist) * min_d
+	return p
+
+func _update_camera(dt: float) -> void:
+	if _player.is_empty(): return
+	var target: Vector3 = _player.pos + Vector3(0, 2.05, 0)
+	if not _cam_ready:
+		_cam_follow = target
+		_cam_ready = true
+	else:
+		_cam_follow = _cam_follow.lerp(target, 1.0 - exp(-22.0 * dt))
+	var right := Vector3(cos(_cam_yaw), 0, -sin(_cam_yaw))
+	var offset := Vector3(sin(_cam_yaw) * cos(_cam_pitch) * 8.4, sin(_cam_pitch) * 8.4 + 0.7, cos(_cam_yaw) * cos(_cam_pitch) * 8.4) + right * 0.85
+	var pos := _cam_follow + offset
+	if _shake > 0.001:
+		pos.x += randf_range(-_shake, _shake)
+		pos.y += randf_range(-_shake, _shake)
+		_shake = maxf(0.0, _shake - dt * 1.9)
+	_cam.position = pos
+	var fwd := Vector3(-sin(_cam_yaw), -sin(_cam_pitch) * 0.45, -cos(_cam_yaw))
+	_cam.look_at(_cam_follow + fwd * 12.0 + right * 0.7, Vector3.UP)
+
+func _update_hud() -> void:
+	var alive_count := 0
+	for f in _fighters:
+		if f.alive: alive_count += 1
+	_alive_label.text = "ALIVE: %d" % alive_count
+	if not _player.is_empty():
+		_hp_bar.max_value = _player.max_hp
+		_hp_bar.value = _player.hp
+		_sh_bar.max_value = _player.max_shield
+		_sh_bar.value = _player.shield
+
+func _show_banner(text: String, dur: float) -> void:
+	_banner_label.text = text
+	_banner_timer = dur
