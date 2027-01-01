@@ -4,12 +4,24 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { buildCharacterMaterialByName } from './pbr.js';
 import { createForcefieldMaterial } from './forcefield.js';
+import { ClothSpringRig } from './cloth_rig.js';
+
+export const HYBRID_MODEL_CONFIG = {
+  void_serpent:   { id: 'void_serpent',   name: 'VOID SERPENT',   modelUrl: '/models/void_serpent.glb',   accent: 0x00f5d4 },
+  iron_gorgon:    { id: 'iron_gorgon',    name: 'IRON GORGON',    modelUrl: '/models/iron_gorgon.glb',    accent: 0xffb703 },
+  astral_stalker: { id: 'astral_stalker', name: 'ASTRAL STALKER', modelUrl: '/models/astral_stalker.glb', accent: 0xd946ef },
+  magma_titan:    { id: 'magma_titan',    name: 'MAGMA TITAN',    modelUrl: '/models/magma_titan.glb',    accent: 0xff5400 },
+  frost_mantis:   { id: 'frost_mantis',   name: 'FROST MANTIS',   modelUrl: '/models/frost_mantis.glb',   accent: 0x38bdf8 },
+  rune_chimera:   { id: 'rune_chimera',   name: 'RUNE CHIMERA',   modelUrl: '/models/rune_chimera.glb',   accent: 0xf43f5e }
+};
+const HYBRID_ID_SET = new Set(Object.keys(HYBRID_MODEL_CONFIG));
 
 export const CHARACTER_CONFIG = {
   doom: {
     id: 'doom',
     name: 'DOCTOR DOOM',
     shortName: 'DOOM',
+    heightScale: 1.12,
     modelUrl: '/models/doctor_doom.glb',
     fallbackUrl: '/models/doctor_doom.fbx',
     accent: 0x27f584,
@@ -106,7 +118,7 @@ export class CharacterLibrary {
   }
 
   async loadAll(onProgress) {
-    const entries = Object.values(CHARACTER_CONFIG);
+    const entries = [...Object.values(CHARACTER_CONFIG), ...Object.values(HYBRID_MODEL_CONFIG)];
     for (let i = 0; i < entries.length; i++) {
       const cfg = entries[i];
       if (onProgress) onProgress(`Loading ${cfg.name}...`, (i / entries.length) * 0.85 + 0.08);
@@ -178,7 +190,7 @@ export class CharacterLibrary {
     const size = new THREE.Vector3();
     rawBox.getSize(size);
 
-    const scale = size.y > 0.001 ? TARGET_HEIGHT / size.y : 1;
+    const scale = size.y > 0.001 ? (TARGET_HEIGHT * (cfg.heightScale || 1.0)) / size.y : 1;
     fbx.scale.setScalar(scale);
 
     // Compute center & true boot-sole minimum Y (preferring boot/shoe/foot meshes)
@@ -279,7 +291,7 @@ export class CharacterLibrary {
   }
 
   spawnInstance(charId, { isClone = false, tint = null } = {}) {
-    const cfg = CHARACTER_CONFIG[charId];
+    const cfg = CHARACTER_CONFIG[charId] || HYBRID_MODEL_CONFIG[charId];
     const tpl = this.templates[charId];
     const root = new THREE.Group();
 
@@ -453,6 +465,8 @@ export class CharacterLibrary {
       if (action) action.play();
     }
 
+    const clothRig = HYBRID_ID_SET.has(charId) ? new ClothSpringRig(modelClone, charId) : null;
+
     return {
       root,
       model: modelClone,
@@ -463,6 +477,7 @@ export class CharacterLibrary {
       shieldDome,
       thrusters,
       thrusterNodes,
+      clothRig,
       mixer,
       action,
       actions,

@@ -53,16 +53,26 @@ var _elapsed := 0.0
 var _drop_timer := 0.0
 var _last_drop_sec := 0
 var _auto_fire := false
+var _user_toggled_autofire := false
+var _touch_controls := false
+var _mouse_look_drag := false
 var _kills := 0
 var _dmg_dealt := 0.0
 var _dash_cd := 0.0
+var _dash_timer := 0.0
+var _dash_dir := Vector3.ZERO
+var _dash_spd := 0.0
 
 # Camera state
 var _cam: Camera3D
 var _cam_yaw := 0.0
+var _player_combat_face_timer := 0.0
 var _cam_pitch := 0.15
 var _cam_follow := Vector3.ZERO
 var _cam_ready := false
+var _cam_sphere: SphereShape3D
+var _cam_shape_q: PhysicsShapeQueryParameters3D
+var _cam_arm_dist := 8.2
 var _shake := 0.0
 var _mouse_captured := false
 var _look_touch_id := -1
@@ -74,6 +84,9 @@ var _charge_hold := 0.0
 var _charge_level := 0.0
 var _charge_max_chime := false
 var _aim_ray_q: PhysicsRayQueryParameters3D
+var _los_ray_q: PhysicsRayQueryParameters3D
+var _clear_cap: CapsuleShape3D
+var _clear_q: PhysicsShapeQueryParameters3D
 
 # Entities
 var _fighters: Array[Dictionary] = []
@@ -117,7 +130,8 @@ var _ccd_shape_q: PhysicsShapeQueryParameters3D
 var _ccd_ray_q: PhysicsRayQueryParameters3D
 
 func _ready() -> void:
-	_auto_fire = DisplayServer.is_touchscreen_available()
+	_touch_controls = DisplayServer.is_touchscreen_available()
+	_auto_fire = _touch_controls
 	_build_environment()
 
 	_sfx = SoundEngine.new()
@@ -208,6 +222,14 @@ func _build_environment() -> void:
 	_rim_light_b.light_color = Color(0.78, 0.49, 1.0)
 	add_child(_rim_light_b)
 	_rim_light_b.look_at_from_position(Vector3(60, 26, -45), Vector3.ZERO, Vector3.UP)
+
+	# Shadowless heroic back-rim light separating titanium armor & pleated cape from dark stone arenas
+	var hero_rim := DirectionalLight3D.new()
+	hero_rim.light_energy = 0.58
+	hero_rim.light_color = Color(0.68, 0.92, 0.88)
+	hero_rim.shadow_enabled = false
+	add_child(hero_rim)
+	hero_rim.look_at_from_position(Vector3(0, 34, -58), Vector3.ZERO, Vector3.UP)
 
 func _apply_map_selection(map_id: String) -> void:
 	_selected_map = map_id
@@ -323,15 +345,28 @@ func _build_projectile_pool() -> void:
 	_ccd_ray_q = PhysicsRayQueryParameters3D.new()
 	_ccd_ray_q.collision_mask = 11
 	_aim_ray_q = PhysicsRayQueryParameters3D.new()
-	_aim_ray_q.collision_mask = 1
+	_aim_ray_q.collision_mask = 9
+	_los_ray_q = PhysicsRayQueryParameters3D.new()
+	_los_ray_q.collision_mask = 1
+	_clear_cap = CapsuleShape3D.new()
+	_clear_cap.radius = 0.68
+	_clear_cap.height = 2.2
+	_clear_q = PhysicsShapeQueryParameters3D.new()
+	_clear_q.shape = _clear_cap
+	_clear_q.collision_mask = 1
 
 func _build_camera() -> void:
 	_cam = Camera3D.new()
 	_cam.fov = 62.0
-	_cam.far = 780.0
+	_cam.far = 2400.0
 	add_child(_cam)
 	_cam.look_at_from_position(Vector3(0.0, 4.4, 11.5), Vector3(0.0, 1.5, 0.0), Vector3.UP)
 	_cam.current = true
+	_cam_sphere = SphereShape3D.new()
+	_cam_sphere.radius = 0.30
+	_cam_shape_q = PhysicsShapeQueryParameters3D.new()
+	_cam_shape_q.shape = _cam_sphere
+	_cam_shape_q.collision_mask = 1
 
 func _connect_ui() -> void:
 	_ui.start_pressed.connect(func(): _sfx.ui_click(); _start_match())
@@ -353,8 +388,32 @@ func _connect_ui() -> void:
 	)
 	_ui.toggle_autofire_pressed.connect(func():
 		_sfx.ui_click()
+		_user_toggled_autofire = true
 		_auto_fire = not _auto_fire
 		_ui.set_autofire_enabled(_auto_fire)
+	)
+	_ui.toggle_touch_pressed.connect(func():
+		_sfx.ui_click()
+		_touch_controls = not _touch_controls
+		_ui.set_touch_controls_enabled(_touch_controls)
+		if _touch_controls and not _user_toggled_autofire and not _auto_fire:
+			_auto_fire = true
+			_ui.set_autofire_enabled(true)
+		_mouse_look_drag = false
+		_look_touch_id = -1
+		if _state == "playing" and not _paused:
+			if _touch_controls:
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+				_mouse_captured = false
+			else:
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+				_mouse_captured = true
+			_ui.set_banner("MOBILE CONTROLS: %s" % ("ON" if _touch_controls else "OFF"), 1.2)
+	)
+	_ui.touch_look_drag.connect(func(rel: Vector2):
+		if _state != "playing" or _paused: return
+		_cam_yaw -= rel.x * 0.0055
+		_cam_pitch = clamp(_cam_pitch + rel.y * 0.0045, -0.48, 0.82)
 	)
 	_ui.signature_pressed.connect(func(i: int): _trigger_signature(i))
 	_ui.action_pressed.connect(func(act: String):
@@ -386,7 +445,7 @@ func _set_paused(flag: bool) -> void:
 	if _paused:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		_mouse_captured = false
-	elif not DisplayServer.is_touchscreen_available():
+	elif not _touch_controls:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		_mouse_captured = true
 
@@ -426,7 +485,11 @@ func _clear_match() -> void:
 	_kills = 0
 	_dmg_dealt = 0.0
 	_dash_cd = 0.0
+	_dash_timer = 0.0
 	_cam_ready = false
+	_mouse_look_drag = false
+	_look_touch_id = -1
+	_ui.reset_touch_state()
 	_ui.set_drop_countdown(0, false)
 	for i in range(MAX_PROJECTILES):
 		_proj_data[i]["active"] = false
@@ -507,6 +570,7 @@ func _spawn_fighter(id: String, is_player: bool, pos: Vector3, yaw: float, sky_d
 
 func _start_match() -> void:
 	_clear_match()
+	_player_combat_face_timer = 0.0
 	_showcase_root.visible = false
 	_state = "playing"
 	if _selected_map == "citadel" and (_arena.cracked_count > 0 or _arena.destroyed_count > 0 or _arena.molten_count > 0 or _arena.frozen_count > 0 or _arena.lightning_struck_count > 0):
@@ -540,10 +604,11 @@ func _start_match() -> void:
 			var cid: String = c["id"]
 			if cid != _selected_char:
 				roster.append(cid)
+		var spawn_r := 125.0 if _selected_map == "island_of_time" else 56.0
 		for i in range(roster.size()):
 			var a := (float(i) / float(roster.size())) * TAU
-			var px := cos(a) * 56.0
-			var pz := sin(a) * 56.0
+			var px := cos(a) * spawn_r
+			var pz := sin(a) * spawn_r
 			var base_y := _arena.get_ground_height(px, pz)
 			var dy := base_y + (46.0 if i == 0 else randf_range(40.0, 54.0))
 			var yaw := atan2(px, pz)
@@ -556,7 +621,7 @@ func _start_match() -> void:
 		_ui.set_drop_countdown(5, true)
 		_ui.set_banner("SKY DROP — 5 SECONDS TO LOOK AROUND!", 2.0)
 
-	if not DisplayServer.is_touchscreen_available():
+	if not _touch_controls:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		_mouse_captured = true
 
@@ -577,13 +642,18 @@ func _input(event: InputEvent) -> void:
 			return
 
 	if _state != "playing" or _paused: return
-	_ui.handle_touch_input(event)
-	if event is InputEventMouseMotion and _mouse_captured:
-		_cam_yaw -= event.relative.x * 0.0032
-		_cam_pitch = clamp(_cam_pitch + event.relative.y * 0.0028, -0.48, 0.82)
+	if _ui.handle_touch_input(event):
+		return
+	if event is InputEventMouseMotion:
+		if _touch_controls and _mouse_look_drag:
+			_cam_yaw -= event.relative.x * 0.0052
+			_cam_pitch = clamp(_cam_pitch + event.relative.y * 0.0042, -0.48, 0.82)
+		elif _mouse_captured:
+			_cam_yaw -= event.relative.x * 0.0032
+			_cam_pitch = clamp(_cam_pitch + event.relative.y * 0.0028, -0.48, 0.82)
 	elif event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
-		if st.pressed and st.position.x > _ui.root.size.x * 0.45 and _look_touch_id == -1:
+		if st.pressed and st.position.x > _ui.root.size.x * 0.42 and not _ui.is_point_over_touch_ui(st.position) and _look_touch_id == -1:
 			_look_touch_id = st.index
 		elif not st.pressed and st.index == _look_touch_id:
 			_look_touch_id = -1
@@ -593,8 +663,14 @@ func _input(event: InputEvent) -> void:
 		_cam_pitch = clamp(_cam_pitch + sd.relative.y * 0.0045, -0.48, 0.82)
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mb.pressed:
-			if not _mouse_captured and not DisplayServer.is_touchscreen_available():
+		if _touch_controls:
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.pressed and mb.position.x >= _ui.root.size.x * 0.42 and not _ui.is_point_over_touch_ui(mb.position):
+					_mouse_look_drag = true
+				elif not mb.pressed:
+					_mouse_look_drag = false
+		elif mb.pressed:
+			if not _mouse_captured:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 				_mouse_captured = true
 			elif mb.button_index == MOUSE_BUTTON_LEFT:
@@ -617,6 +693,7 @@ func _input(event: InputEvent) -> void:
 				KEY_Q: _try_ult(_player)
 				KEY_SHIFT: _try_dash(_player)
 				KEY_Z:
+					_user_toggled_autofire = true
 					_auto_fire = not _auto_fire
 					_ui.set_autofire_enabled(_auto_fire)
 					_ui.set_banner("AUTO-FIRE: %s" % ("ON" if _auto_fire else "OFF"), 1.0)
@@ -635,9 +712,9 @@ func _process(delta: float) -> void:
 		_elapsed += dt
 		if _state == "title":
 			if _selected_map == "island_of_time":
-				var a := _elapsed * 0.12
-				_cam.position = Vector3(sin(a) * 148.0, 62.0, cos(a) * 148.0 + 18.0)
-				_cam.look_at(Vector3(0.0, 18.0, -18.0), Vector3.UP)
+				var a := _elapsed * 0.10
+				_cam.position = Vector3(sin(a) * 310.0, 116.0, cos(a) * 310.0 - 20.0)
+				_cam.look_at(Vector3(0.0, 26.0, -35.0), Vector3.UP)
 			else:
 				var a := _elapsed * 0.24
 				_cam.position = Vector3(sin(a) * 11.5, 4.4, cos(a) * 11.5)
@@ -656,7 +733,7 @@ func _process(delta: float) -> void:
 		var alive := 0
 		for f in _fighters:
 			if f["alive"]: alive += 1
-		_ui.update_hud(_player, alive, _kills, _arena, _fighters, 0.0 if _paused else dt)
+		_ui.update_hud(_player, alive, _kills, _arena, _fighters, 0.0 if _paused else dt, _dash_cd)
 		_ui.update_enemy_bars(_fighters, _cam, _frustum)
 
 func _physics_process(delta: float) -> void:
@@ -688,6 +765,7 @@ func _physics_process(delta: float) -> void:
 	_update_loot()
 	_update_voids(dt)
 	_update_clones_and_golems(dt)
+	_resolve_soft_character_separation(dt)
 	_update_titan_effects(dt)
 	_grid.rebuild_dynamic(_fighters, _clones, _golems)
 	_lod.update_entities(_cam.global_position, _fighters, _clones, _golems, dt, _frustum)
@@ -727,17 +805,33 @@ func _update_player(dt: float) -> void:
 	var charge_slow := 0.86 if (_charge_active and _charge_level > 0.05) else 1.0
 	var spd := base_spd * (1.22 if float(_player["fly_timer"]) > 0.0 else 1.0) * affect_slow * charge_slow
 	var v: Vector3 = _player["vel"]
-	var floor_haz := _arena.get_ground_hazard_at(_player["pos"])
-	var accel := (12.0 if move.length_squared() > 0.01 else 9.0) * (0.18 if floor_haz == "ice" else 1.0)
-	v.x = lerpf(v.x, move.x * spd, minf(1.0, dt * accel))
-	v.z = lerpf(v.z, move.z * spd, minf(1.0, dt * accel))
+	if _dash_timer > 0.0:
+		_dash_timer = maxf(0.0, _dash_timer - dt)
+		var taper := clampf(_dash_timer / 0.06, 0.45, 1.0)
+		v.x = _dash_dir.x * _dash_spd * taper
+		v.z = _dash_dir.z * _dash_spd * taper
+	else:
+		var floor_haz := _arena.get_ground_hazard_at(_player["pos"])
+		var accel := (12.0 if move.length_squared() > 0.01 else 9.0) * (0.18 if floor_haz == "ice" else 1.0)
+		v.x = lerpf(v.x, move.x * spd, minf(1.0, dt * accel))
+		v.z = lerpf(v.z, move.z * spd, minf(1.0, dt * accel))
 	var pb: CharacterBody3D = _player["root"]
-	if Input.is_key_pressed(KEY_SPACE) and pb.is_on_floor() and float(_player["fly_timer"]) <= 0.0:
+	if (Input.is_key_pressed(KEY_SPACE) or _ui.touch_jump_held) and pb.is_on_floor() and float(_player["fly_timer"]) <= 0.0:
 		v.y = 11.4
 	elif float(_player["fly_timer"]) > 0.0:
-		v.y = 8.0 if Input.is_key_pressed(KEY_SPACE) else (-8.0 if Input.is_key_pressed(KEY_CTRL) else (6.5 - float(_player["pos"].y)) * 2.5)
+		var hover_y := _arena.get_ground_height(float(_player["pos"].x), float(_player["pos"].z)) + 6.5
+		v.y = 8.0 if (Input.is_key_pressed(KEY_SPACE) or _ui.touch_jump_held) else (-8.0 if (Input.is_key_pressed(KEY_CTRL) or _ui.touch_fly_down) else clampf((hover_y - float(_player["pos"].y)) * 2.5, -6.0, 6.0))
 	_player["vel"] = v
-	_player["yaw"] = _cam_yaw
+	_player_combat_face_timer = maxf(0.0, _player_combat_face_timer - dt)
+	var combat_facing := _charge_active or (_player_combat_face_timer > 0.0)
+	if combat_facing:
+		_player["yaw"] = lerp_angle(float(_player["yaw"]), _cam_yaw, minf(1.0, dt * 22.0))
+	elif _dash_timer > 0.0 and Vector2(_dash_dir.x, _dash_dir.z).length_squared() > 0.01:
+		var dash_yaw := atan2(-float(_dash_dir.x), -float(_dash_dir.z))
+		_player["yaw"] = lerp_angle(float(_player["yaw"]), dash_yaw, minf(1.0, dt * 18.0))
+	elif move.length_squared() > 0.001:
+		var move_yaw := atan2(-move.x, -move.z)
+		_player["yaw"] = lerp_angle(float(_player["yaw"]), move_yaw, minf(1.0, dt * 14.0))
 
 	# Live Reticle Lock indicator + Stage-1 Hold-to-Charge update
 	var p_core: Vector3 = _player["pos"] + Vector3(0, 1.45, 0)
@@ -761,7 +855,7 @@ func _update_player(dt: float) -> void:
 			_ui.set_banner(zone_txt, 2.2)
 		var pp: Vector3 = _player["pos"]
 		var hdist := Vector2(pp.x, pp.z).length()
-		if (pp.y < -0.55 and float(_player["fly_timer"]) <= 0.0) or hdist > 182.0:
+		if (pp.y < -0.55 and float(_player["fly_timer"]) <= 0.0) or hdist > 445.0:
 			var inward := Vector2(-pp.x, -pp.z).normalized()
 			var pv: Vector3 = _player["vel"]
 			pv.x = inward.x * 16.0
@@ -805,7 +899,10 @@ func _update_fighters(dt: float) -> void:
 			v.y = -9.8
 		elif float(f["fly_timer"]) <= 0.0:
 			if not body.is_on_floor(): v.y -= grav * dt
-			elif v.y < 0.0: v.y = -0.25
+			elif v.y <= 0.1:
+				var fn := body.get_floor_normal()
+				var downhill := Vector3(v.x, 0.0, v.z).dot(fn) > 0.05
+				v.y = -1.5 if downhill else -0.25
 
 		if body.global_position.distance_squared_to(f["pos"]) > 0.04:
 			body.global_position = f["pos"]
@@ -858,14 +955,47 @@ func _update_fighters(dt: float) -> void:
 		f["squash"] = sq
 		var using_vat_run := false
 		if f["anim"] != null:
-			# Rigged GLB Champions (Doom & Empress): use GPU Vertex Animation Texture (VAT) for pure Run!
+			# Rigged GLB Champions (Doom & Empress): free-orient Run/Walk normally; directional strafe/backpedal during combat facing!
 			var anim: AnimationPlayer = f["anim"]
+			var use_strafe_anims := (not bool(f["is_player"])) or _charge_active or (_player_combat_face_timer > 0.0)
+			var local_v: Vector3 = body.global_transform.basis.inverse() * f["vel"]
+			var fwd_spd := -local_v.z
+			var side_spd := local_v.x
+			var play_reverse := false
 			var target := "Idle"
 			var spd_sc := 1.0
-			if float(f["fly_timer"]) > 0.0 and anim.has_animation("Fly_Hover"): target = "Fly_Hover"
-			elif (f["sky_dropping"] or not on_floor) and anim.has_animation("Jump"): target = "Jump"
-			elif hspd >= 6.8 and anim.has_animation("Run"): target = "Run"; spd_sc = clampf(hspd / 11.5, 0.85, 1.38)
-			elif hspd >= 0.8 and anim.has_animation("Walk"): target = "Walk"; spd_sc = clampf(hspd / 5.5, 0.78, 1.35)
+			if float(f["fly_timer"]) > 0.0 and anim.has_animation("Fly_Hover"):
+				target = "Fly_Hover"
+			elif (f["sky_dropping"] or not on_floor) and anim.has_animation("Jump"):
+				target = "Jump"
+			elif hspd >= 0.8:
+				if use_strafe_anims and absf(side_spd) > absf(fwd_spd) * 0.85:
+					if side_spd > 0.0 and anim.has_animation("Strafe_Right"):
+						target = "Strafe_Right"
+						spd_sc = clampf(hspd / 10.2, 0.78, 1.32)
+					elif side_spd < 0.0 and anim.has_animation("Strafe_Left"):
+						target = "Strafe_Left"
+						spd_sc = clampf(hspd / 10.2, 0.78, 1.32)
+					elif hspd >= 6.8 and anim.has_animation("Run"):
+						target = "Run"
+						spd_sc = clampf(hspd / 12.2, 0.85, 1.28) if f["id"] == "doom" else clampf(hspd / 11.5, 0.85, 1.38)
+					elif anim.has_animation("Walk"):
+						target = "Walk"
+						spd_sc = clampf(hspd / 6.2, 0.75, 1.22) if f["id"] == "doom" else clampf(hspd / 5.5, 0.78, 1.35)
+				elif use_strafe_anims and fwd_spd < -0.6:
+					if anim.has_animation("Walk_Back"):
+						target = "Walk_Back"
+						spd_sc = clampf(hspd / 8.5, 0.78, 1.28)
+					elif anim.has_animation("Walk"):
+						target = "Walk"
+						spd_sc = clampf(hspd / 7.5, 0.75, 1.22)
+						play_reverse = true
+				elif hspd >= 6.8 and anim.has_animation("Run"):
+					target = "Run"
+					spd_sc = clampf(hspd / 12.2, 0.85, 1.28) if f["id"] == "doom" else clampf(hspd / 11.5, 0.85, 1.38)
+				elif anim.has_animation("Walk"):
+					target = "Walk"
+					spd_sc = clampf(hspd / 6.2, 0.75, 1.22) if f["id"] == "doom" else clampf(hspd / 5.5, 0.78, 1.35)
 
 			if sq > 0.01:
 				model.scale = Vector3(base_sc.x * (1.0 + sq * 0.35), base_sc.y * (1.0 - sq * 0.4), base_sc.z * (1.0 + sq * 0.35))
@@ -873,13 +1003,15 @@ func _update_fighters(dt: float) -> void:
 				model.scale = base_sc
 
 			var f_rig: CharacterRigController = f["rig"]
+			if f_rig != null:
+				f_rig.set_combat_strafe_mode(use_strafe_anims)
 			var rig_busy := (f_rig != null) and f_rig.is_combat_busy()
-			var want_vat := (target == "Run") and not rig_busy
+			var want_vat := (not bool(f["is_player"])) and (target == "Run") and not rig_busy
 			using_vat_run = bool(_lod.set_unit_vat_run(f, want_vat, spd_sc))
 			if not using_vat_run:
-				anim.speed_scale = spd_sc
+				anim.speed_scale = -spd_sc if play_reverse else spd_sc
 				if anim.current_animation != target and anim.has_animation(target):
-					anim.play(target, 0.16)
+					anim.play(target, 0.22)
 		else:
 			# Sculta 3D GLB Hybrid Creatures: hover/stride bob + snappy procedural attack lunge/twist/flare!
 			var cfg: Dictionary = f["cfg"]
@@ -1035,7 +1167,7 @@ func _update_ai(f: Dictionary, dt: float) -> void:
 	if dist > 0.01:
 		f["yaw"] = lerp_angle(f["yaw"], atan2(-face_dir.x, -face_dir.z), minf(1.0, dt * 7.5))
 
-	if _drop_timer > 0.0 or not has_los:
+	if _drop_timer > 0.0 or not has_los or _is_protected_by_void(target):
 		if float(f.get("ai_charge_t", 0.0)) > 0.0:
 			f["ai_charge_t"] = 0.0
 			f["charge_coil"] = 0.0
@@ -1107,23 +1239,45 @@ func _get_char_element(id: String) -> Dictionary:
 	}
 
 func _get_unit_muzzle(f: Dictionary, is_heavy := false) -> Vector3:
-	var safe_core: Vector3 = f["pos"] + Vector3(0.0, 1.48 if is_heavy else 1.44, 0.0)
+	var hs := float((f["cfg"] as Dictionary).get("height_scale", 1.0))
+	var safe_core: Vector3 = f["pos"] + Vector3(0.0, (1.48 if is_heavy else 1.44) * hs, 0.0)
 	var fwd := Vector3(-sin(float(f["yaw"])), 0.0, -cos(float(f["yaw"])))
 	if not is_heavy and f.get("rig") != null:
 		var hp := (f["rig"] as CharacterRigController).get_cast_hand_world(safe_core)
 		# Guard against low resting hand height so palm muzzle never spawns near the floor!
-		hp.y = maxf(hp.y, float(f["pos"].y) + 1.24)
-		return hp + fwd * 0.42
-	return safe_core + fwd * 1.15
+		hp.y = maxf(hp.y, float(f["pos"].y) + 1.24 * hs)
+		return hp + fwd * 0.42 * hs
+	return safe_core + fwd * 1.15 * hs
 
 func _has_clear_world_los(from_pt: Vector3, to_pt: Vector3) -> bool:
 	var space := get_world_3d().direct_space_state
 	if space == null:
 		return true
-	_aim_ray_q.from = from_pt
-	_aim_ray_q.to = to_pt
-	var hit: Dictionary = space.intersect_ray(_aim_ray_q)
+	_los_ray_q.from = from_pt
+	_los_ray_q.to = to_pt
+	var hit: Dictionary = space.intersect_ray(_los_ray_q)
 	return hit.is_empty()
+
+func _find_safe_world_pos(desired: Vector3, rad := 0.68, h := 2.2) -> Vector3:
+	var space := get_world_3d().direct_space_state
+	if space == null or _clear_q == null:
+		return desired
+	_clear_cap.radius = rad
+	_clear_cap.height = h
+	var base_y := maxf(desired.y, _arena.get_ground_height(desired.x, desired.z) + 0.05)
+	_clear_q.transform = Transform3D(Basis.IDENTITY, Vector3(desired.x, base_y + h * 0.5 + 0.08, desired.z))
+	if space.intersect_shape(_clear_q, 1).is_empty():
+		return Vector3(desired.x, base_y, desired.z)
+	for ring: float in [1.2, 2.4, 3.6]:
+		for i in range(8):
+			var a := TAU * float(i) / 8.0
+			var cx: float = desired.x + cos(a) * ring
+			var cz: float = desired.z + sin(a) * ring
+			var cy: float = _arena.get_ground_height(cx, cz) + 0.05
+			_clear_q.transform = Transform3D(Basis.IDENTITY, Vector3(cx, cy + h * 0.5 + 0.08, cz))
+			if space.intersect_shape(_clear_q, 1).is_empty():
+				return Vector3(cx, cy, cz)
+	return Vector3(desired.x, base_y, desired.z)
 
 # True 3D Crosshair Raycast + Target Magnetism + Overhead-Camera Horizon Floor Guard:
 # Ensures attacks ALWAYS follow the trigger/crosshair onto enemies, walls, or elevated targets,
@@ -1149,7 +1303,7 @@ func _compute_aim_data(f: Dictionary, muzzle: Vector3) -> Dictionary:
 	var locked_pt := Vector3.ZERO
 	var locked_unit: Dictionary = {}
 	var locked := false
-	var auto_pad := 1.45 if _auto_fire else 1.0
+	var auto_pad := 1.45 if _auto_fire else 0.42
 
 	for o in _fighters:
 		if not o["alive"] or o == f or float(o["dim_timer"]) > 0.0:
@@ -1198,30 +1352,19 @@ func _compute_aim_data(f: Dictionary, muzzle: Vector3) -> Dictionary:
 		# 2. World Crosshair Raycast with Overhead-Camera Floor Guard:
 		# Converge on walls/pillars/elevated platforms under the crosshair, but if the overhead camera
 		# ray strikes flat floor below waist level, project straight across the arena at chest height!
-		var h_fwd := Vector3(cam_fwd.x, 0.0, cam_fwd.z)
-		if h_fwd.length_squared() < 0.001:
-			h_fwd = Vector3(-sin(_cam_yaw), 0.0, -cos(_cam_yaw))
-		h_fwd = h_fwd.normalized()
-		# Upward camera tilt shoots smoothly into the sky; neutral/overhead tilt shoots level across the arena!
-		var pitch_lift := clampf((cam_fwd.y + 0.14) * 1.15, -0.015, 0.68)
-		var horizon_dir := (h_fwd + Vector3(0.0, pitch_lift, 0.0)).normalized()
-		aim_pt = muzzle + horizon_dir * 58.0
-
+		# Exact crosshair aim: the shot converges on whatever the screen-center camera ray hits (or a far point on that ray)
+		aim_pt = cam_o + cam_fwd * 120.0
 		var space := get_world_3d().direct_space_state
 		if space != null:
-			_aim_ray_q.from = cam_o
-			_aim_ray_q.to = cam_o + cam_fwd * 92.0
+			_aim_ray_q.from = cam_o + cam_fwd * 1.0
+			_aim_ray_q.to = cam_o + cam_fwd * 160.0
 			var hit: Dictionary = space.intersect_ray(_aim_ray_q)
 			if not hit.is_empty():
 				var hp: Vector3 = hit["position"]
-				var hn: Vector3 = hit["normal"]
-				var is_flat_floor := (hn.y >= 0.65) and (hp.y < float(f["pos"].y) + 0.75)
-				if not is_flat_floor and muzzle.distance_to(hp) >= 3.5:
+				if muzzle.distance_to(hp) >= 1.5:
 					aim_pt = hp
 
 	var dir := (aim_pt - muzzle).normalized()
-	if not locked and float(f["fly_timer"]) <= 0.0 and not bool(f["sky_dropping"]) and dir.y < -0.02:
-		dir = Vector3(dir.x, -0.02, dir.z).normalized()
 	return {
 		"dir": dir,
 		"aim_point": aim_pt,
@@ -1236,7 +1379,7 @@ func _get_aim_dir(f: Dictionary, muzzle: Vector3) -> Vector3:
 # ---------- Stage 1: Player Hold-to-Charge & Release ----------
 
 func _start_player_charge(is_heavy: bool) -> void:
-	if _drop_timer > 0.0 or _player.is_empty() or not _player["alive"]:
+	if _charge_active or _drop_timer > 0.0 or _player.is_empty() or not _player["alive"]:
 		return
 	if is_heavy and float(_player["heavy_cd"]) > 0.0:
 		return
@@ -1247,6 +1390,9 @@ func _start_player_charge(is_heavy: bool) -> void:
 	_charge_hold = 0.0
 	_charge_level = 0.0
 	_charge_max_chime = false
+	_player_combat_face_timer = 0.55
+	_player["yaw"] = _cam_yaw
+	(_player["root"] as Node3D).rotation.y = _cam_yaw
 
 func _cancel_player_charge() -> void:
 	if not _player.is_empty() and is_instance_valid(_player.get("root", null)):
@@ -1265,6 +1411,11 @@ func _update_player_charge(dt: float, aim_info: Dictionary) -> void:
 	if not _charge_active or _player.is_empty() or not _player["alive"] or _drop_timer > 0.0:
 		_cancel_player_charge()
 		return
+	if not _touch_controls:
+		var still_held := (Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_key_pressed(KEY_E)) if _charge_heavy else Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+		if not still_held:
+			_release_player_charge()
+			return
 	_charge_hold += dt
 	var full_dur := 0.92 if _charge_heavy else 0.72
 	_charge_level = clampf((_charge_hold - 0.07) / full_dur, 0.0, 1.0)
@@ -1318,14 +1469,20 @@ func _fire_plasma_attack(f: Dictionary, is_heavy: bool, charge_level := 0.0) -> 
 	else:
 		_trigger_attack_anim(f, "primary")
 
+	if bool(f["is_player"]):
+		_player_combat_face_timer = 0.55
+		f["yaw"] = _cam_yaw
+		(f["root"] as Node3D).rotation.y = _cam_yaw
+
 	var safe_core: Vector3 = f["pos"] + Vector3(0.0, 1.48 if is_heavy else 1.44, 0.0)
 	var muzzle := _get_unit_muzzle(f, is_heavy)
 	var aim := _compute_aim_data(f, muzzle)
 	var dir: Vector3 = aim["dir"]
 	var beam_len := clampf(float(aim["dist"]), 8.0, 52.0)
 
-	# Snap fighter yaw + rig arm vertical aim directly onto the trigger target!
-	f["yaw"] = atan2(-dir.x, -dir.z)
+	# Snap non-player fighter yaw + rig arm vertical aim directly onto the trigger target!
+	if not bool(f["is_player"]):
+		f["yaw"] = atan2(-dir.x, -dir.z)
 	if f["rig"] != null:
 		(f["rig"] as CharacterRigController).set_aim_direction_y(dir.y)
 
@@ -1376,11 +1533,28 @@ func _try_heavy(f: Dictionary) -> void:
 
 func _try_dash(f: Dictionary) -> void:
 	if _drop_timer > 0.0 or f.is_empty() or not f["alive"] or (f["is_player"] and _dash_cd > 0.0): return
-	if f["is_player"]: _dash_cd = 2.8
+	var d_spd := float((f["cfg"] as Dictionary).get("dash_speed", 36.0)) * 1.45
+	var dir := Vector3(-sin(f["yaw"]), 0.0, -cos(f["yaw"]))
+	if f["is_player"]:
+		if _charge_active:
+			_cancel_player_charge()
+		var move := Vector3.ZERO
+		var fwd := Vector3(-sin(_cam_yaw), 0.0, -cos(_cam_yaw))
+		var right := Vector3(cos(_cam_yaw), 0.0, -sin(_cam_yaw))
+		if Input.is_key_pressed(KEY_W): move += fwd
+		if Input.is_key_pressed(KEY_S): move -= fwd
+		if Input.is_key_pressed(KEY_D): move += right
+		if Input.is_key_pressed(KEY_A): move -= right
+		if _ui.touch_move.length_squared() > 0.01:
+			move += right * _ui.touch_move.x - fwd * _ui.touch_move.y
+		if move.length_squared() > 0.001:
+			dir = move.normalized()
+		_dash_cd = 2.2
+		_dash_timer = 0.26
+		_dash_dir = dir
+		_dash_spd = d_spd
 	_trigger_attack_anim(f, "pounce")
-	var d_spd := float((f["cfg"] as Dictionary).get("dash_speed", 36.0))
-	var dir := Vector3(-sin(f["yaw"]), 0, -cos(f["yaw"]))
-	f["vel"] = Vector3(dir.x * d_spd, 2.2, dir.z * d_spd)
+	f["vel"] = Vector3(dir.x * d_spd, 2.6, dir.z * d_spd)
 	_vfx.shockwave(f["pos"], f["accent"], 3.8, 0.35)
 	_vfx.play_effekseer("wind_dash", f["pos"] + Vector3(0, 1.0, 0), dir, 0.62, f["accent"])
 	_vfx.play_effekseer("dash", f["pos"] + Vector3(0, 1.0, 0), dir, 0.65, f["accent"])
@@ -1388,6 +1562,12 @@ func _try_dash(f: Dictionary) -> void:
 
 func _try_ult(f: Dictionary) -> void:
 	if _drop_timer > 0.0 or f.is_empty() or not f["alive"] or float(f["ult_cd"]) > 0.0: return
+	if f["is_player"] and _charge_active:
+		_cancel_player_charge()
+	if bool(f["is_player"]):
+		_player_combat_face_timer = 0.55
+		f["yaw"] = _cam_yaw
+		(f["root"] as Node3D).rotation.y = _cam_yaw
 	f["ult_cd"] = (f["cfg"] as Dictionary)["ult_cd"]
 	_trigger_attack_anim(f, "ult")
 	var elem := _get_char_element(f["id"])
@@ -1409,12 +1589,18 @@ func _try_ult(f: Dictionary) -> void:
 		_ui.set_banner(bn, 1.7)
 
 func _trigger_signature(idx: int) -> void:
+	if _charge_active:
+		_cancel_player_charge()
 	_trigger_signature_for(_player, idx)
 
 func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 	if _drop_timer > 0.0 or f.is_empty() or not f["alive"]: return
 	var cds: Array = f["sig_cds"]
 	if float(cds[idx]) > 0.0: return
+	if bool(f["is_player"]):
+		_player_combat_face_timer = 0.55
+		f["yaw"] = _cam_yaw
+		(f["root"] as Node3D).rotation.y = _cam_yaw
 	_trigger_attack_anim(f, "heavy" if idx == 2 or idx == 3 else "cast")
 	if f["id"] == "doom":
 		match idx:
@@ -1431,24 +1617,92 @@ func _trigger_signature_for(f: Dictionary, idx: int) -> void:
 					if float(o["dim_timer"]) > 0.0:
 						o["dim_timer"] = 0.0
 						_ui.set_banner("MIRROR DIMENSION SHATTERED BY VOID!", 1.8)
-					else:
+					elif _has_clear_world_los((f["pos"] as Vector3) + Vector3(0.0, 0.9, 0.0), (o["pos"] as Vector3) + Vector3(0.0, 1.35, 0.0)):
 						_apply_damage(o, 60.0, f, false)
 						var push: Vector3 = (o["pos"] - f["pos"]).normalized()
 						o["vel"] += Vector3(push.x * 22.0, 8.0, push.z * 22.0)
 				_ui.set_banner("%s: NULL-VOID PULSE (-60)!" % f["name"], 1.5)
-			1: # SWAP (living only + nearest via SpatialGrid neighbor rings + spring reset!)
-				cds[1] = 8.0
-				var swap_o: Dictionary = _grid.find_nearest_enemy_fighter(f["pos"], 160.0, f, false)
+			1: # SWAP (enemy fighters OR Doom's own clones — crosshair priority, fallback to nearest enemy / farthest clone!)
+				var swap_o: Dictionary = {}
+				var is_clone_swap := false
+				if f["is_player"] and _cam != null:
+					var cam_o := _cam.global_position
+					var cam_fwd := (-_cam.global_transform.basis.z).normalized()
+					var best_dot := 0.88
+					for c in _clones:
+						if c["owner"] != f or float(c["hp"]) <= 0.0 or float(c["life"]) <= 0.0:
+							continue
+						var to_c: Vector3 = (c["pos"] + Vector3(0.0, 1.35, 0.0)) - cam_o
+						var cd := to_c.length()
+						if cd < 0.5 or cd > 160.0:
+							continue
+						var dt_val := (to_c / cd).dot(cam_fwd)
+						if dt_val >= best_dot:
+							best_dot = dt_val
+							swap_o = c
+							is_clone_swap = true
+					for o in _fighters:
+						if not bool(o["alive"]) or o == f or float(o["dim_timer"]) > 0.0:
+							continue
+						var to_o: Vector3 = (o["pos"] + Vector3(0.0, 1.35, 0.0)) - cam_o
+						var od := to_o.length()
+						if od < 0.5 or od > 160.0:
+							continue
+						var do_val := (to_o / od).dot(cam_fwd)
+						if do_val >= best_dot:
+							best_dot = do_val
+							swap_o = o
+							is_clone_swap = false
+				if swap_o.is_empty():
+					swap_o = _grid.find_nearest_enemy_fighter(f["pos"], 160.0, f, false)
+					is_clone_swap = false
+				if swap_o.is_empty():
+					var best_dist := -1.0
+					for c in _clones:
+						if c["owner"] != f or float(c["hp"]) <= 0.0 or float(c["life"]) <= 0.0:
+							continue
+						var d := (f["pos"] as Vector3).distance_to(c["pos"])
+						if d <= 160.0 and d > best_dist:
+							best_dist = d
+							swap_o = c
+							is_clone_swap = true
 				if not swap_o.is_empty():
+					cds[1] = 8.0
 					var old_p: Vector3 = f["pos"]
-					f["pos"] = swap_o["pos"]; swap_o["pos"] = old_p
+					var new_p: Vector3 = swap_o["pos"]
+					var safe_new := _find_safe_world_pos(new_p)
+					var safe_old := _find_safe_world_pos(old_p)
+					f["pos"] = safe_new
+					if is_instance_valid(f["root"]):
+						var fb := f["root"] as Node3D
+						fb.global_position = safe_new
+						fb.reset_physics_interpolation()
+					swap_o["pos"] = safe_old
+					if is_instance_valid(swap_o["root"]):
+						var sb := swap_o["root"] as Node3D
+						sb.global_position = safe_old
+						sb.reset_physics_interpolation()
+					if is_clone_swap and float(swap_o.get("emerge_t", 1.0)) < float(swap_o.get("emerge_dur", 1.0)):
+						swap_o["emerge_t"] = swap_o["emerge_dur"]
+						var cb := swap_o["root"] as CharacterBody3D
+						if is_instance_valid(cb):
+							cb.scale = Vector3.ONE
+							cb.collision_layer = 2
+							cb.collision_mask = 9
 					if f["rig"] != null: (f["rig"] as CharacterRigController).reset_spring()
-					if swap_o["rig"] != null: (swap_o["rig"] as CharacterRigController).reset_spring()
-					var lock_y := atan2(-(old_p.x - f["pos"].x), -(old_p.z - f["pos"].z))
-					f["yaw"] = lock_y
-					if f["is_player"]: _cam_yaw = lock_y; _cam_ready = false; _sfx.dim_swap()
-					_vfx.burst(f["pos"] + Vector3(0, 1.3, 0), Color(0.15, 0.96, 0.52), true)
-					_vfx.play_effekseer("holy", f["pos"] + Vector3(0, 0.5, 0), Vector3.FORWARD, 0.72, Color(0.15, 0.96, 0.52))
+					if swap_o.get("rig", null) != null: (swap_o["rig"] as CharacterRigController).reset_spring()
+					if not is_clone_swap:
+						var lock_y := atan2(-(old_p.x - new_p.x), -(old_p.z - new_p.z))
+						f["yaw"] = lock_y
+						if f["is_player"]: _cam_yaw = lock_y
+					if f["is_player"]:
+						_cam_ready = false
+						_sfx.dim_swap()
+						_ui.set_banner("CLONE PLACE SWAP!" if is_clone_swap else "PLACE SWAP!", 1.2)
+					_vfx.burst(old_p + Vector3(0, 1.3, 0), Color(0.15, 0.96, 0.52), true)
+					_vfx.play_effekseer("holy", old_p + Vector3(0, 0.5, 0), Vector3.FORWARD, 0.72, Color(0.15, 0.96, 0.52))
+					_vfx.burst(new_p + Vector3(0, 1.3, 0), Color(0.15, 0.96, 0.52), true)
+					_vfx.play_effekseer("holy", new_p + Vector3(0, 0.5, 0), Vector3.FORWARD, 0.72, Color(0.15, 0.96, 0.52))
 			2: # FIREBALL x3 (Spatial-Rift Plasma Volley!)
 				cds[2] = 5.0
 				var safe_c: Vector3 = f["pos"] + Vector3(0, 1.5, 0)
@@ -1779,6 +2033,12 @@ func _spawn_void(owner: Dictionary, pos: Vector3, radius: float, life: float) ->
 	var slot: Dictionary = _pool.acquire_void(pos, radius)
 	_voids.append({"_pool_slot": slot, "root": slot["root"], "mat": slot["mat"], "owner": owner, "pos": pos, "radius": radius, "life": life})
 
+func _is_protected_by_void(f: Dictionary) -> bool:
+	for v in _voids:
+		if v["owner"] == f and Vector2(f["pos"].x - v["pos"].x, f["pos"].z - v["pos"].z).length() <= float(v["radius"]):
+			return true
+	return false
+
 func _inside_enemy_void(f: Dictionary) -> bool:
 	for v in _voids:
 		if v["owner"] != f and Vector2(f["pos"].x - v["pos"].x, f["pos"].z - v["pos"].z).length() <= float(v["radius"]):
@@ -1790,8 +2050,8 @@ func _spawn_doom_clone(owner: Dictionary, flank_side := 1.0) -> void:
 	var right_vec := Vector3(cos(yaw), 0.0, -sin(yaw))
 	var fwd_vec := Vector3(-sin(yaw), 0.0, -cos(yaw))
 	var start_pos: Vector3 = owner["pos"] + Vector3(0.0, 0.35, 0.0) # starts inside Doom's armor core!
-	var target_pos: Vector3 = owner["pos"] + right_vec * (flank_side * 3.6) + fwd_vec * 0.9
-	target_pos.y = owner["pos"].y + 0.05
+	var target_pos: Vector3 = _find_safe_world_pos(owner["pos"] + right_vec * (flank_side * 3.6) + fwd_vec * 0.9, 0.58, 2.1)
+	target_pos.y = maxf(owner["pos"].y + 0.05, _arena.get_ground_height(target_pos.x, target_pos.z) + 0.05)
 
 	var slot: Dictionary = _pool.acquire_clone(start_pos, yaw, 0.12)
 	_clones.append({
@@ -1827,8 +2087,8 @@ func _spawn_stone_golem(owner: Dictionary, flank_side := 1.0) -> void:
 	var right_vec := Vector3(cos(yaw), 0.0, -sin(yaw))
 	var fwd_vec := Vector3(-sin(yaw), 0.0, -cos(yaw))
 	var start_pos: Vector3 = owner["pos"] + right_vec * (flank_side * 1.1) + Vector3(0.0, -0.35, 0.0)
-	var target_pos: Vector3 = owner["pos"] + right_vec * (flank_side * 3.9) + fwd_vec * 1.1
-	target_pos.y = owner["pos"].y + 0.05
+	var target_pos: Vector3 = _find_safe_world_pos(owner["pos"] + right_vec * (flank_side * 3.9) + fwd_vec * 1.1, 0.65, 2.2)
+	target_pos.y = maxf(owner["pos"].y + 0.05, _arena.get_ground_height(target_pos.x, target_pos.z) + 0.05)
 
 	var slot: Dictionary = _pool.acquire_golem(start_pos, yaw, 0.14)
 	_golems.append({
@@ -1870,8 +2130,25 @@ func _update_voids(dt: float) -> void:
 		else:
 			(v["mat"] as ShaderMaterial).set_shader_parameter("fade", clampf(float(v["life"]), 0.0, 1.0))
 			var o: Dictionary = v["owner"]
-			if o["alive"] and Vector2(o["pos"].x - v["pos"].x, o["pos"].z - v["pos"].z).length() <= float(v["radius"]):
+			var v_pos: Vector3 = v["pos"]
+			var v_rad := float(v["radius"])
+			if o["alive"] and Vector2(o["pos"].x - v_pos.x, o["pos"].z - v_pos.z).length() <= v_rad:
 				o["hp"] = minf(o["max_hp"], float(o["hp"]) + 12.0 * dt)
+			# Gently repel non-owner fighters trying to enter the active Null-Void Sanctuary
+			for f in _fighters:
+				if not bool(f["alive"]) or f == o:
+					continue
+				var dx := float(f["pos"].x) - v_pos.x
+				var dz := float(f["pos"].z) - v_pos.z
+				var d2 := dx * dx + dz * dz
+				if d2 < v_rad * v_rad:
+					var d := sqrt(d2)
+					var nx := dx / d if d > 0.01 else 1.0
+					var nz := dz / d if d > 0.01 else 0.0
+					var fv: Vector3 = f["vel"]
+					fv.x = nx * 18.0
+					fv.z = nz * 18.0
+					f["vel"] = fv
 
 func _update_clones_and_golems(dt: float) -> void:
 	var grav: float = ProjectSettings.get_setting("physics/3d/default_gravity", 24.0)
@@ -1918,7 +2195,7 @@ func _update_clones_and_golems(dt: float) -> void:
 				if et >= float(u["emerge_dur"]):
 					ub.scale = Vector3.ONE
 					ub.collision_layer = 2
-					ub.collision_mask = 3
+					ub.collision_mask = 9
 					_vfx.shockwave(cur_p, u["accent"], 3.0, 0.36)
 					_vfx.footstep_dust(cur_p)
 					if u["rig"] != null: (u["rig"] as CharacterRigController).reset_spring()
@@ -1951,7 +2228,7 @@ func _update_clones_and_golems(dt: float) -> void:
 					has_t = true
 
 				# Active shooting with layered upper-body / procedural lunge attack animation!
-				if float(u["cd"]) <= 0.0 and dist < 48.0 and _drop_timer <= 0.0 and _flow.has_grid_los(u["pos"], target["pos"]):
+				if float(u["cd"]) <= 0.0 and dist < 48.0 and _drop_timer <= 0.0 and not _is_protected_by_void(target) and _flow.has_grid_los(u["pos"], target["pos"]):
 					u["cd"] = 0.68 if is_clone else 1.15
 					_trigger_attack_anim(u, "primary")
 					var safe_u: Vector3 = (u["pos"] as Vector3) + Vector3(0, 1.45, 0)
@@ -2053,10 +2330,18 @@ func _move_character_ccd(body: CharacterBody3D, vel: Vector3, dt: float) -> Vect
 	else:
 		var cur_v := vel
 		var inv_sub := 1.0 / float(substeps)
+		var max_h := maxf(Vector2(vel.x, vel.z).length(), 0.01)
 		for _s in range(substeps):
 			body.velocity = cur_v * inv_sub
 			body.move_and_slide()
 			cur_v = body.velocity * float(substeps)
+			var ch := Vector2(cur_v.x, cur_v.z).length()
+			if ch > max_h:
+				var hs := max_h / ch
+				cur_v.x *= hs
+				cur_v.z *= hs
+			if body.is_on_floor():
+				cur_v.y = clampf(cur_v.y, minf(vel.y, -2.0), maxf(vel.y, 2.0))
 		out_v = cur_v
 	# Physically shove dynamic Jolt RigidBody3D Citadel crates & monolith blocks on contact!
 	var sc_n := body.get_slide_collision_count()
@@ -2068,7 +2353,71 @@ func _move_character_ccd(body: CharacterBody3D, vel: Vector3, dt: float) -> Vect
 				var col_o := kc.get_collider()
 				if col_o is RigidBody3D:
 					(col_o as RigidBody3D).apply_central_impulse(-kc.get_normal() * clampf(push_spd * 5.5, 18.0, 220.0))
+	# Automatic AAA step-up solver for curbs, plinth edges, rubble, and rock lips up to 0.46m
+	if body.is_on_floor() and body.is_on_wall() and Vector2(vel.x, vel.z).length() > 1.0:
+		if _try_step_up(body, Vector3(vel.x, 0.0, vel.z), dt):
+			out_v.x = vel.x
+			out_v.z = vel.z
 	return out_v
+
+func _try_step_up(body: CharacterBody3D, horiz_vel: Vector3, dt: float) -> bool:
+	const STEP_H := 0.46
+	var up_vec := Vector3(0.0, STEP_H, 0.0)
+	if body.test_move(body.global_transform, up_vec):
+		return false
+	var h_len := horiz_vel.length()
+	if h_len < 0.05:
+		return false
+	var fwd_motion := (horiz_vel / h_len) * clampf(h_len * dt + 0.18, 0.18, 0.42)
+	var raised_xf := body.global_transform.translated(up_vec)
+	if body.test_move(raised_xf, fwd_motion):
+		return false
+	var down_col := KinematicCollision3D.new()
+	if body.test_move(raised_xf.translated(fwd_motion), Vector3(0.0, -(STEP_H + 0.08), 0.0), down_col):
+		if down_col.get_normal().y >= 0.65:
+			body.global_position += up_vec + fwd_motion + down_col.get_travel()
+			return true
+	return false
+
+func _resolve_soft_character_separation(_dt: float) -> void:
+	var units: Array[Dictionary] = []
+	for f in _fighters:
+		if bool(f["alive"]) and is_instance_valid(f["root"]):
+			var hs := float((f["cfg"] as Dictionary).get("height_scale", 1.0))
+			units.append({"dict": f, "body": f["root"], "radius": 0.62 * hs})
+	for pool in [_clones, _golems]:
+		for u in pool:
+			if float(u["hp"]) > 0.0 and float(u["life"]) > 0.0 and is_instance_valid(u["root"]):
+				if float(u.get("emerge_t", 1.0)) >= float(u.get("emerge_dur", 1.0)):
+					units.append({"dict": u, "body": u["root"], "radius": 0.56})
+	var n := units.size()
+	for i in range(n):
+		var ua: Dictionary = units[i]
+		var ba: CharacterBody3D = ua["body"]
+		var pa := ba.global_position
+		var ra := float(ua["radius"])
+		for j in range(i + 1, n):
+			var ub: Dictionary = units[j]
+			var bb: CharacterBody3D = ub["body"]
+			var pb := bb.global_position
+			if absf(pa.y - pb.y) >= 2.2:
+				continue
+			var dx := pb.x - pa.x
+			var dz := pb.z - pa.z
+			var r_sum := ra + float(ub["radius"])
+			var d2 := dx * dx + dz * dz
+			if d2 >= r_sum * r_sum:
+				continue
+			var d := sqrt(d2)
+			var nx := dx / d if d > 0.001 else 1.0
+			var nz := dz / d if d > 0.001 else 0.0
+			var push_mag := minf((r_sum - d) * 0.5, 0.35)
+			var push := Vector3(nx * push_mag, 0.0, nz * push_mag)
+			ba.move_and_collide(-push, false, 0.025, true)
+			bb.move_and_collide(push, false, 0.025, true)
+			pa = ba.global_position
+			(ua["dict"] as Dictionary)["pos"] = pa
+			(ub["dict"] as Dictionary)["pos"] = bb.global_position
 
 # Continuous Collision Detection (CCD) Volumetric Swept-Sphere + Centerline Raycast:
 # Sweeps a real 3D SphereShape3D along [from_pos -> to_pos] with automatic sub-segmentation,
@@ -2210,6 +2559,23 @@ func _update_projectiles(dt: float) -> void:
 		var p_hvy := bool(p.get("heavy", false))
 		var p_chg := float(p.get("charge", 0.0))
 
+		if not hit and not _voids.is_empty():
+			for v in _voids:
+				var v_owner = v["owner"]
+				if owner_d == v_owner:
+					continue
+				var v_pos: Vector3 = v["pos"]
+				var v_rad := float(v["radius"])
+				if next_pos.y <= v_pos.y + v_rad and Vector2(next_pos.x - v_pos.x, next_pos.z - v_pos.z).length() <= v_rad:
+					if bool(_frustum.is_sphere_visible(next_pos, 1.8)):
+						_vfx.play_hit_reaction_fx(p_elem, next_pos, -p_dir, Color(0.15, 0.96, 0.52), false, true)
+						_vfx.burst(next_pos, Color(0.15, 0.96, 0.52), false)
+					p["active"] = false
+					hit = true
+					break
+			if not p["active"]:
+				continue
+
 		if not hit and space != null:
 			var excludes := _build_projectile_excludes(p)
 			var res := _sweep_projectile_ccd(space, sweep_start, next_pos, float(p["radius"]), excludes)
@@ -2239,6 +2605,8 @@ func _update_projectiles(dt: float) -> void:
 				_sfx.explosion()
 				_grid.query_fighters_in_radius(hit_pos, sp, p["owner"], false, _nearby_buf)
 				for f in _nearby_buf:
+					if not _has_clear_world_los(hit_pos + Vector3(0.0, 0.9, 0.0), (f["pos"] as Vector3) + Vector3(0.0, 1.35, 0.0)):
+						continue
 					var push: Vector3 = (f["pos"] - hit_pos).normalized()
 					_apply_damage(f, float(p["dmg"]) * 0.5, p["owner"], false, push, p_elem, true)
 					_apply_plasma_affect(f, prof, p["owner"], hit_pos)
@@ -2304,7 +2672,7 @@ func _get_affect_speed_mult(f: Dictionary) -> float:
 		_: return 1.0
 
 func _apply_plasma_affect(victim: Dictionary, prof: Dictionary, attacker, impact_pos: Vector3) -> void:
-	if not victim["alive"] or float(victim["dim_timer"]) > 0.0 or float(victim["inf_shield_timer"]) > 0.0:
+	if not victim["alive"] or float(victim["dim_timer"]) > 0.0 or float(victim["inf_shield_timer"]) > 0.0 or _is_protected_by_void(victim):
 		return
 	var dur := float(prof.get("affect_dur", 2.0))
 	var atype := String(prof.get("archetype", "spatial"))
@@ -2339,7 +2707,7 @@ func _update_fighter_affect(f: Dictionary, dt: float) -> void:
 	if rem <= 0.0:
 		return
 	var f_key := (f["root"] as Object).get_instance_id()
-	if not f["alive"] or float(f["dim_timer"]) > 0.0:
+	if not f["alive"] or float(f["dim_timer"]) > 0.0 or _is_protected_by_void(f):
 		f["affect_timer"] = 0.0
 		_vfx.stop_plasma_affect(f_key)
 		return
@@ -2386,6 +2754,16 @@ func _update_fighter_affect(f: Dictionary, dt: float) -> void:
 
 func _apply_damage(victim: Dictionary, amount: float, attacker, from_storm: bool, hit_dir := Vector3.ZERO, element := "plasma", is_heavy := false) -> void:
 	if not victim["alive"] or float(victim["dim_timer"]) > 0.0: return
+	# Doctor Doom's Null-Void Sanctuary: NO ONE can attack or harm him inside!
+	if _is_protected_by_void(victim):
+		if not from_storm:
+			var block_pos: Vector3 = victim["pos"] + Vector3(0, 1.35, 0)
+			_vfx.play_hit_reaction_fx(element, block_pos, hit_dir, Color(0.15, 0.96, 0.52), false, true)
+			if attacker != null and attacker is Dictionary and bool(attacker.get("is_player", false)):
+				var vp: Vector3 = victim["pos"] + Vector3(0, 2.6, 0)
+				if not _cam.is_position_behind(vp) and bool(_frustum.is_sphere_visible(vp, 1.5)):
+					_ui.spawn_damage_number(_cam.unproject_position(vp), "VOID", Color(0.15, 0.96, 0.52), false)
+		return
 	# Astral Stalker Phase-Rift Affect vulnerability (+22% incoming hit damage!)
 	if not from_storm and float(victim.get("affect_timer", 0.0)) > 0.0 and String(victim.get("affect_type", "")) == "phase":
 		amount *= 1.22
@@ -2500,27 +2878,47 @@ func _trigger_attack_anim(entity: Dictionary, kind: String) -> void:
 
 func _update_camera(dt: float) -> void:
 	if _player.is_empty(): return
-	var target: Vector3 = _player["pos"] + Vector3(0, 1.88, 0)
+	var hs := float((_player["cfg"] as Dictionary).get("height_scale", 1.0))
+	var p_root: Node3D = _player.get("root", null)
+	var p_pos: Vector3 = p_root.get_global_transform_interpolated().origin if (p_root != null and is_instance_valid(p_root)) else (_player["pos"] as Vector3)
+	var target: Vector3 = p_pos + Vector3(0, 1.80 * hs, 0)
 	if not _cam_ready:
 		_cam_follow = target
 		_cam_ready = true
 	else:
 		_cam_follow = _cam_follow.lerp(target, 1.0 - exp(-22.0 * dt))
 	var right := Vector3(cos(_cam_yaw), 0, -sin(_cam_yaw))
-	var offset := Vector3(sin(_cam_yaw) * cos(_cam_pitch) * 8.2, sin(_cam_pitch) * 7.6 + 0.72, cos(_cam_yaw) * cos(_cam_pitch) * 8.2) + right * 0.85
-	var pos := _cam_follow + offset
+	var offset := Vector3(sin(_cam_yaw) * cos(_cam_pitch) * 7.4 * hs, sin(_cam_pitch) * 6.6 * hs + 0.40 * hs, cos(_cam_yaw) * cos(_cam_pitch) * 7.4 * hs) + right * 0.82 * hs
+	var desired_len := offset.length()
+	var target_dist := desired_len
+	var space := get_world_3d().direct_space_state
+	if space != null and _cam_shape_q != null and desired_len > 0.2:
+		_cam_shape_q.transform = Transform3D(Basis.IDENTITY, _cam_follow)
+		_cam_shape_q.motion = offset
+		var cast_res := space.cast_motion(_cam_shape_q)
+		if cast_res.size() >= 2:
+			var hit_frac := clampf(float(cast_res[0]), 0.12, 1.0)
+			target_dist = maxf(0.95, desired_len * hit_frac - 0.14)
+	if target_dist < _cam_arm_dist:
+		_cam_arm_dist = target_dist
+	else:
+		_cam_arm_dist = lerpf(_cam_arm_dist, target_dist, 1.0 - exp(-10.0 * dt))
+	var pos := _cam_follow + (offset / maxf(0.01, desired_len)) * _cam_arm_dist
 	if _shake > 0.001:
-		pos.x += randf_range(-_shake, _shake)
-		pos.y += randf_range(-_shake, _shake)
+		_shake = minf(_shake, 0.32)
+		pos.x += sin(_elapsed * 34.0) * _shake * 0.32
+		pos.y += cos(_elapsed * 29.0) * _shake * 0.24
 		_shake = maxf(0.0, _shake - dt * 1.9)
 	_cam.position = pos
+	if p_root != null and is_instance_valid(p_root):
+		p_root.visible = bool(_player.get("alive", true)) and _cam_arm_dist >= 1.55 * hs
 	# Calibrated horizon look target so neutral crosshair aims cleanly across chest/horizon height instead of the floor!
 	var fwd := Vector3(-sin(_cam_yaw), -sin(_cam_pitch) * 0.72 + 0.07, -cos(_cam_yaw)).normalized()
-	_cam.look_at(_cam_follow + fwd * 18.0 + right * 0.72, Vector3.UP)
+	_cam.look_at(_cam_follow + fwd * 18.0 * hs + right * 0.72 * hs, Vector3.UP)
 	var target_fov := 62.0
+	if _dash_timer > 0.0: target_fov += 6.5
 	if float(_player["fly_timer"]) > 0.0: target_fov += 5.0
 	if _charge_active and _charge_level > 0.05: target_fov -= 3.2 * _charge_level
-	if _shake > 0.12: target_fov += 4.0
 	_cam.fov = lerpf(_cam.fov, target_fov, minf(1.0, dt * 8.0))
 
 # ---------- Model Helpers ----------
@@ -2690,6 +3088,9 @@ func _spawn_titan_eruption(owner: Dictionary, col: Color) -> void:
 		var ang := TAU * float(i) / float(count) + randf_range(-0.22, 0.22)
 		var rad := randf_range(7.0, 12.5)
 		var local_p := Vector3(cos(ang) * rad, 0.0, sin(ang) * rad)
+		var world_v := Vector3(center.x + local_p.x, gy, center.z + local_p.z)
+		if not _has_clear_world_los(Vector3(center.x, gy + 1.4, center.z), world_v + Vector3(0.0, 1.4, 0.0)):
+			continue
 		var v_node := Node3D.new()
 		v_node.position = Vector3(local_p.x, -2.5, local_p.z)
 
@@ -2834,6 +3235,7 @@ func _spawn_titan_quake(owner: Dictionary, aim_dir: Vector3, col: Color) -> void
 		"owner": owner,
 		"root": root,
 		"start_pos": Vector3(owner["pos"].x, 0.0, owner["pos"].z) + dir * 2.2,
+		"prev_pos": owner["pos"],
 		"dir": dir,
 		"yaw": atan2(dir.x, dir.z),
 		"step": 0,
@@ -3053,10 +3455,10 @@ func _update_titan_effects(dt: float) -> void:
 			# Guaranteed direct hit on targeted enemy!
 			if not tgt.is_empty() and bool(tgt["alive"]) and tgt != owner:
 				_apply_damage(tgt, 68.0, owner, false, Vector3(0.0, 1.0, 0.0), "magma", true)
-			# Splash damage around impact
+			# Splash damage around impact (respects solid wall/pillar cover!)
 			for f in _fighters:
 				if not bool(f["alive"]) or f == owner or f == tgt: continue
-				if f["pos"].distance_to(impact) <= 7.5:
+				if f["pos"].distance_to(impact) <= 7.5 and _has_clear_world_los(impact + Vector3(0.0, 0.9, 0.0), (f["pos"] as Vector3) + Vector3(0.0, 1.35, 0.0)):
 					var pd: Vector3 = (f["pos"] - impact).normalized()
 					_apply_damage(f, 36.0, owner, false, pd, "magma", true)
 			root.queue_free()
@@ -3078,6 +3480,13 @@ func _update_titan_effects(dt: float) -> void:
 				q["step"] = st + 1
 				var sp: Vector3 = (q["start_pos"] as Vector3) + (q["dir"] as Vector3) * (float(st) * float(q["step_dist"]))
 				sp.y = _arena.get_ground_height(sp.x, sp.z)
+				var prev_p: Vector3 = q["prev_pos"]
+				if not _has_clear_world_los(prev_p + Vector3(0.0, 1.1, 0.0), sp + Vector3(0.0, 1.1, 0.0)):
+					q["step"] = int(q["max_steps"])
+					_vfx.shockwave(prev_p + Vector3(0.0, 0.6, 0.0), q["color"], 4.2, 0.32)
+					_vfx.burst(prev_p + Vector3(0.0, 1.0, 0.0), q["color"], true)
+					continue
+				q["prev_pos"] = sp
 
 				# Molten PBR ground fissure slab
 				var slab := MeshInstance3D.new()

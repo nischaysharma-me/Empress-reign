@@ -13,6 +13,8 @@ const FORCEFIELD_SHADER := preload("res://shaders/forcefield.gdshader")
 const VOID_DOME_SHADER := preload("res://shaders/void_dome.gdshader")
 const STORM_WALL_SHADER := preload("res://shaders/storm_wall.gdshader")
 const DESTRUCTIBLE_ARENA_SHADER := preload("res://shaders/destructible_arena.gdshader")
+const DOOM_CAPE_SHADER := preload("res://shaders/doom_cape.gdshader")
+const DOOM_ARMOR_SHADER := preload("res://shaders/doom_armor.gdshader")
 const VATBakerScript := preload("res://scripts/vat_baker.gd")
 
 var _host: Node3D
@@ -178,6 +180,14 @@ func _warm_custom_gdshaders() -> void:
 	var dest_mat := _pbr.build_destructible_arena_material("pillar")
 	_add_quad_or_sphere(dest_mat, Vector3(0.0, -0.35, 0.0), true, true)
 
+	# Warm bespoke Doctor Doom AAA shaders (outer cape, inner lining, titanium, gold, rune)
+	for lining_flag in [0.0, 1.0]:
+		var dc := _pbr.build_doom_aaa_material("doomcapelining" if lining_flag > 0.5 else "wovenhoodgreen", false)
+		_add_quad_or_sphere(dc, Vector3(-0.75 + lining_flag * 0.4, -0.35, 0.0), true, true)
+	for mn in ["doomtitanium", "doomgoldtrim", "doomarcanerune"]:
+		var da := _pbr.build_doom_aaa_material(mn, false)
+		_add_quad_or_sphere(da, Vector3(0.35, -0.35, 0.0), true, true)
+
 # Step 1: Every PBRLibrary & WFCArena StandardMaterial3D permutation
 func _warm_citadel_and_loot_materials() -> void:
 	var mats: Array[Material] = [
@@ -189,6 +199,14 @@ func _warm_citadel_and_loot_materials() -> void:
 		_pbr.build_molten_lava_pbr_material(),
 		_pbr.build_meteor_pbr_material(),
 		_pbr.build_black_rock_armor_pbr_material(),
+		_pbr.build_island_sandstone_pbr_material(),
+		_pbr.build_temple_stone_pbr_material(),
+		_pbr.build_castle_stone_pbr_material(),
+		_pbr.build_clockwork_bronze_pbr_material(),
+		_pbr.build_tree_bark_pbr_material(),
+		_pbr.build_jungle_foliage_pbr_material(),
+		_pbr.build_timber_pbr_material(),
+		_pbr.build_boulder_pbr_material(),
 	]
 
 	# Opaque unshaded emissive (aura rings, loot cores, crystals)

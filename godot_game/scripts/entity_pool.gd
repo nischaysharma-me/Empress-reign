@@ -11,6 +11,7 @@ const GOLEM_POOL_SIZE := 6
 const VOID_POOL_SIZE := 4
 const TARGET_CHAR_HEIGHT := 2.45
 const PARK_POS := Vector3(0.0, -350.0, 0.0)
+const HYBRID_IDS := ["void_serpent", "iron_gorgon", "astral_stalker", "magma_titan", "frost_mantis", "rune_chimera"]
 
 const FORCEFIELD_SHADER := preload("res://shaders/forcefield.gdshader")
 const VOID_DOME_SHADER := preload("res://shaders/void_dome.gdshader")
@@ -124,15 +125,15 @@ func _create_showcase_model(cfg: Dictionary) -> Node3D:
 		return null
 	m.visible = false
 	_showcase_root.add_child(m)
-	_normalize_model(m)
+	_normalize_model(m, minf(1.22, float(cfg.get("height_scale", 1.0))))
 	var cid := String(cfg["id"])
-	if cid == "doom" or cid == "empress":
+	if cid == "doom" or cid == "empress" or cid == "iron_man" or cid in HYBRID_IDS:
 		_pbr.apply_character_pbr(m, cid, false)
-		var anim := _find_anim_player(m)
-		if anim != null:
-			_configure_animation_loops(anim)
-			if anim.has_animation("Idle"):
-				anim.play("Idle")
+	var anim := _find_anim_player(m)
+	if anim != null:
+		_configure_animation_loops(anim)
+		if anim.has_animation("Idle"):
+			anim.play("Idle")
 	total_preallocated += 1
 	return m
 
@@ -175,15 +176,29 @@ func _create_fighter_slot(id: String) -> Dictionary:
 	body.name = "PooledFighter_%s" % id
 	body.collision_layer = 0
 	body.collision_mask = 0
-	body.floor_snap_length = 0.35
-	body.floor_max_angle = deg_to_rad(52.0)
+	body.floor_snap_length = 0.48
+	body.floor_max_angle = deg_to_rad(54.0)
+	body.floor_stop_on_slope = true
+	body.floor_constant_speed = true
+	body.floor_block_on_wall = true
+	body.wall_min_slide_angle = deg_to_rad(12.0)
+	body.safe_margin = 0.025
+	body.max_slides = 6
 	body.position = PARK_POS
 	body.visible = false
 	_host.add_child(body)
 
+	var h_scale := float(cfg.get("height_scale", 1.0))
 	var col := CollisionShape3D.new()
-	col.shape = _fighter_cap_shape
-	col.position.y = 1.20
+	if absf(h_scale - 1.0) > 0.01:
+		var custom_cap := CapsuleShape3D.new()
+		custom_cap.radius = _fighter_cap_shape.radius * h_scale * 0.72
+		custom_cap.height = _fighter_cap_shape.height * h_scale
+		col.shape = custom_cap
+		col.position.y = custom_cap.height * 0.5
+	else:
+		col.shape = _fighter_cap_shape
+		col.position.y = 1.20
 	body.add_child(col)
 
 	var path := String(cfg.get("model_path", ""))
@@ -195,8 +210,8 @@ func _create_fighter_slot(id: String) -> Dictionary:
 		model = res.instantiate() as Node3D
 		model.rotation.y = float(cfg["model_rot_y"])
 		body.add_child(model)
-		_normalize_model(model)
-		if id == "doom" or id == "empress":
+		_normalize_model(model, h_scale)
+		if id == "doom" or id == "empress" or id == "iron_man" or id in HYBRID_IDS:
 			_pbr.apply_character_pbr(model, id, false)
 			anim = _find_anim_player(model)
 			if anim != null:
@@ -207,6 +222,7 @@ func _create_fighter_slot(id: String) -> Dictionary:
 			rig.name = "CharacterRig"
 			body.add_child(rig)
 			rig.setup(body, model, id)
+			rig.set_has_native_strafe(anim != null and anim.has_animation("Strafe_Left"))
 	else:
 		model = MeshInstance3D.new()
 		(model as MeshInstance3D).mesh = CapsuleMesh.new()
@@ -235,7 +251,8 @@ func _create_fighter_slot(id: String) -> Dictionary:
 	sh_mat.set_shader_parameter("opacity", 0.86)
 	sh_mesh.mesh = _shield_sphere
 	sh_mesh.material_override = sh_mat
-	sh_mesh.position.y = 1.25
+	sh_mesh.position.y = 1.25 * h_scale
+	sh_mesh.scale = Vector3.ONE * h_scale
 	sh_mesh.visible = false
 	body.add_child(sh_mesh)
 
@@ -296,7 +313,8 @@ func acquire_fighter(id: String, pos: Vector3, yaw: float) -> Dictionary:
 	body.global_position = pos
 	body.rotation = Vector3(0.0, yaw, 0.0)
 	body.collision_layer = 2
-	body.collision_mask = 3
+	body.collision_mask = 9
+	body.reset_physics_interpolation()
 	body.visible = true
 
 	model.position = Vector3(0.0, float(chosen["base_model_y"]), 0.0)
@@ -338,6 +356,7 @@ func park_fighter_corpse(f: Dictionary) -> void:
 		b.collision_mask = 0
 		b.velocity = Vector3.ZERO
 		b.global_position = PARK_POS
+		b.reset_physics_interpolation()
 
 func release_fighter(f: Dictionary) -> void:
 	park_fighter_corpse(f)
@@ -360,7 +379,14 @@ func _create_clone_slot(idx: int) -> Dictionary:
 	body.name = "PooledDoomClone_%d" % idx
 	body.collision_layer = 0
 	body.collision_mask = 0
-	body.floor_snap_length = 0.35
+	body.floor_snap_length = 0.48
+	body.floor_max_angle = deg_to_rad(54.0)
+	body.floor_stop_on_slope = true
+	body.floor_constant_speed = true
+	body.floor_block_on_wall = true
+	body.wall_min_slide_angle = deg_to_rad(12.0)
+	body.safe_margin = 0.025
+	body.max_slides = 6
 	body.position = PARK_POS
 	body.visible = false
 	_host.add_child(body)
@@ -452,6 +478,7 @@ func acquire_clone(start_pos: Vector3, yaw: float, init_scale: float) -> Diction
 	body.global_position = start_pos
 	body.rotation = Vector3(0.0, yaw, 0.0)
 	body.scale = Vector3.ONE * init_scale
+	body.reset_physics_interpolation()
 	body.visible = true
 
 	model.position = Vector3(0.0, float(chosen["base_model_y"]), 0.0)
@@ -495,7 +522,14 @@ func _create_golem_slot(idx: int) -> Dictionary:
 	body.name = "PooledStoneGolem_%d" % idx
 	body.collision_layer = 0
 	body.collision_mask = 0
-	body.floor_snap_length = 0.35
+	body.floor_snap_length = 0.48
+	body.floor_max_angle = deg_to_rad(54.0)
+	body.floor_stop_on_slope = true
+	body.floor_constant_speed = true
+	body.floor_block_on_wall = true
+	body.wall_min_slide_angle = deg_to_rad(12.0)
+	body.safe_margin = 0.025
+	body.max_slides = 6
 	body.position = PARK_POS
 	body.visible = false
 	_host.add_child(body)
@@ -513,6 +547,7 @@ func _create_golem_slot(idx: int) -> Dictionary:
 		model.rotation.y = PI
 		body.add_child(model)
 		_normalize_model(model)
+		_pbr.apply_character_pbr(model, "magma_titan", false)
 	else:
 		model = MeshInstance3D.new()
 		(model as MeshInstance3D).mesh = BoxMesh.new()
@@ -553,6 +588,7 @@ func acquire_golem(start_pos: Vector3, yaw: float, init_scale: float) -> Diction
 	body.global_position = start_pos
 	body.rotation = Vector3(0.0, yaw, 0.0)
 	body.scale = Vector3.ONE * init_scale
+	body.reset_physics_interpolation()
 	body.visible = true
 
 	model.position = Vector3(0.0, float(chosen["base_y"]), 0.0)
@@ -571,6 +607,7 @@ func release_minion(u: Dictionary) -> void:
 		b.velocity = Vector3.ZERO
 		b.scale = Vector3.ONE
 		b.global_position = PARK_POS
+		b.reset_physics_interpolation()
 	if u.has("_pool_slot") and u["_pool_slot"] is Dictionary:
 		(u["_pool_slot"] as Dictionary)["in_use"] = false
 
@@ -621,7 +658,7 @@ func acquire_void(pos: Vector3, radius: float) -> Dictionary:
 
 	var m: MeshInstance3D = chosen["root"]
 	var mat: ShaderMaterial = chosen["mat"]
-	m.position = Vector3(pos.x, 0.0, pos.z)
+	m.position = pos
 	m.scale = Vector3.ONE * radius
 	mat.set_shader_parameter("fade", 1.0)
 	m.visible = true
@@ -637,11 +674,11 @@ func release_void(v: Dictionary) -> void:
 
 # ---------- Model Normalization & Animation Helpers ----------
 
-func _normalize_model(node: Node3D) -> void:
+func _normalize_model(node: Node3D, height_mult := 1.0) -> void:
 	var bounds := _compute_bounds(node, Transform3D.IDENTITY)
 	if bounds.size.y < 0.05:
 		return
-	var s := TARGET_CHAR_HEIGHT / bounds.size.y
+	var s := (TARGET_CHAR_HEIGHT * height_mult) / bounds.size.y
 	node.scale = Vector3(s, s, s)
 	node.position.y = -bounds.position.y * s
 
@@ -672,7 +709,7 @@ func _find_anim_player(node: Node) -> AnimationPlayer:
 	return null
 
 func _configure_animation_loops(anim: AnimationPlayer) -> void:
-	var loop_names := ["Idle", "Walk", "Run", "Fly_Hover"]
+	var loop_names := ["Idle", "Walk", "Run", "Strafe_Left", "Strafe_Right", "Walk_Back", "Fly_Hover"]
 	for lname in loop_names:
 		if anim.has_animation(lname):
 			var a := anim.get_animation(lname)

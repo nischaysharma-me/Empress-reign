@@ -585,6 +585,147 @@ func create_molten_lava_pbr() -> Dictionary:
 		"emission": _finalize_tex(e)
 	}
 
+func create_beach_sand_pbr() -> Dictionary:
+	var size := 256
+	var a := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var h := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var r := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var o := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var inv_s := TAU / float(size)
+	var base_gold := Color(0.79, 0.68, 0.47)
+	var crest_light := Color(0.88, 0.78, 0.56)
+	var trough_warm := Color(0.64, 0.53, 0.35)
+	for y in range(size):
+		var fy := float(y) * inv_s
+		for x in range(size):
+			var fx := float(x) * inv_s
+			var ripple := sin(fy * 6.0 + sin(fx * 2.0) * 1.15 + cos(fx * 3.0 - fy) * 0.45) * 0.5 + 0.5
+			var fine := sin(fx * 19.0 + fy * 17.0) * cos(fx * 23.0 - fy * 13.0)
+			var speck := fposmod(sin(float(x) * 12.9898 + float(y) * 78.233) * 43758.5453, 1.0)
+			var grain := (speck - 0.5) * 0.10 + fine * 0.03
+			var col := trough_warm.lerp(base_gold, ripple).lerp(crest_light, maxf(0.0, ripple - 0.55) * 1.4)
+			if speck > 0.96:
+				col = col.lerp(Color(0.95, 0.92, 0.84), 0.45) # tiny shell flecks
+			elif speck < 0.04:
+				col = col.lerp(Color(0.38, 0.30, 0.20), 0.35) # mineral grains
+			col = Color(clampf(col.r + grain, 0.0, 1.0), clampf(col.g + grain * 0.9, 0.0, 1.0), clampf(col.b + grain * 0.7, 0.0, 1.0))
+			var hv := clampf(0.28 + ripple * 0.52 + grain * 0.8, 0.0, 1.0)
+			var rv := clampf(0.84 + (1.0 - ripple) * 0.08 + (speck - 0.5) * 0.05, 0.80, 0.96)
+			var av := clampf(0.86 + ripple * 0.14, 0.75, 1.0)
+			a.set_pixel(x, y, col)
+			h.set_pixel(x, y, Color(hv, hv, hv))
+			r.set_pixel(x, y, Color(rv, rv, rv))
+			o.set_pixel(x, y, Color(av, av, av))
+	return {
+		"albedo": _finalize_tex(a),
+		"normal": _height_to_normal(h, 2.2),
+		"roughness": _finalize_tex(r),
+		"ao": _finalize_tex(o)
+	}
+
+func create_jungle_floor_pbr() -> Dictionary:
+	var size := 256
+	var a := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var h := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var r := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var o := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var inv_s := TAU / float(size)
+	var moss_bright := Color(0.18, 0.36, 0.11)
+	var moss_deep := Color(0.09, 0.22, 0.07)
+	var soil_dark := Color(0.16, 0.12, 0.07)
+	var leaf_dry := Color(0.32, 0.24, 0.10)
+	for y in range(size):
+		var fy := float(y) * inv_s
+		for x in range(size):
+			var fx := float(x) * inv_s
+			var patch := 0.5 + 0.30 * sin(fx * 3.0 + cos(fy * 2.0) * 1.2) + 0.20 * cos(fy * 4.0 - sin(fx * 3.0))
+			var root_n := absf(sin(fx * 5.0 + sin(fy * 3.0) * 1.6)) * 0.5 + absf(cos(fy * 6.0 - fx * 2.0)) * 0.5
+			var n2 := fposmod(sin(float(x) * 17.13 + float(y) * 53.71) * 19431.7, 1.0)
+			var col := soil_dark.lerp(moss_deep, clampf(patch * 1.3, 0.0, 1.0))
+			col = col.lerp(moss_bright, clampf((patch - 0.45) * 1.8, 0.0, 1.0))
+			if n2 > 0.90 and patch < 0.62:
+				col = col.lerp(leaf_dry, 0.48)
+			var grain := (n2 - 0.5) * 0.06
+			col = Color(clampf(col.r + grain, 0.0, 1.0), clampf(col.g + grain, 0.0, 1.0), clampf(col.b + grain * 0.6, 0.0, 1.0))
+			var hv := clampf(0.25 + patch * 0.42 + root_n * 0.20 + grain, 0.0, 1.0)
+			var rv := clampf(0.82 + (1.0 - patch) * 0.14, 0.76, 0.97)
+			var av := clampf(0.68 + hv * 0.32, 0.55, 1.0)
+			a.set_pixel(x, y, col)
+			h.set_pixel(x, y, Color(hv, hv, hv))
+			r.set_pixel(x, y, Color(rv, rv, rv))
+			o.set_pixel(x, y, Color(av, av, av))
+	return {
+		"albedo": _finalize_tex(a),
+		"normal": _height_to_normal(h, 2.9),
+		"roughness": _finalize_tex(r),
+		"ao": _finalize_tex(o)
+	}
+
+func create_tree_bark_pbr() -> Dictionary:
+	var size := 256
+	var a := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var h := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var r := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var o := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var inv_s := TAU / float(size)
+	var bark_ridge := Color(0.29, 0.21, 0.14)
+	var bark_deep := Color(0.11, 0.08, 0.05)
+	var moss_tint := Color(0.14, 0.27, 0.09)
+	for y in range(size):
+		var fy := float(y) * inv_s
+		for x in range(size):
+			var fx := float(x) * inv_s
+			var warp := sin(fy * 2.0 + cos(fx * 3.0)) * 0.55
+			var furrow := sin(fx * 11.0 + warp * 3.2) * 0.5 + 0.5
+			var fine := sin(fx * 27.0 - fy * 3.0) * 0.25 + cos(fy * 12.0 + fx * 5.0) * 0.15
+			var ridge := clampf(furrow * 0.78 + fine * 0.22 + 0.12, 0.0, 1.0)
+			var moss := clampf((sin(fy * 3.0 + fx * 2.0) * 0.5 + 0.5) - 0.62, 0.0, 1.0) * 1.6 * (1.0 - ridge * 0.5)
+			var col := bark_deep.lerp(bark_ridge, ridge).lerp(moss_tint, clampf(moss, 0.0, 0.55))
+			var rv := clampf(0.94 - ridge * 0.10, 0.78, 0.98)
+			var av := clampf(0.50 + ridge * 0.50, 0.45, 1.0)
+			a.set_pixel(x, y, col)
+			h.set_pixel(x, y, Color(ridge, ridge, ridge))
+			r.set_pixel(x, y, Color(rv, rv, rv))
+			o.set_pixel(x, y, Color(av, av, av))
+	return {
+		"albedo": _finalize_tex(a),
+		"normal": _height_to_normal(h, 3.6),
+		"roughness": _finalize_tex(r),
+		"ao": _finalize_tex(o)
+	}
+
+func create_jungle_foliage_pbr() -> Dictionary:
+	var size := 256
+	var a := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var h := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var r := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var o := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var inv_s := TAU / float(size)
+	var leaf_dark := Color(0.06, 0.20, 0.06)
+	var leaf_mid := Color(0.14, 0.39, 0.11)
+	var leaf_sun := Color(0.30, 0.54, 0.14)
+	for y in range(size):
+		var fy := float(y) * inv_s
+		for x in range(size):
+			var fx := float(x) * inv_s
+			var cluster := 0.5 + 0.32 * sin(fx * 5.0 + cos(fy * 4.0)) + 0.22 * cos(fy * 6.0 - sin(fx * 5.0))
+			var vein := absf(sin((fx * 10.0 + fy * 10.0) + sin(fx * 3.0) * 1.1))
+			var leaf_var := clampf(cluster * 0.72 + vein * 0.28, 0.0, 1.0)
+			var col := leaf_dark.lerp(leaf_mid, clampf(leaf_var * 1.35, 0.0, 1.0))
+			col = col.lerp(leaf_sun, clampf((leaf_var - 0.58) * 2.1, 0.0, 1.0))
+			var rv := clampf(0.58 + (1.0 - leaf_var) * 0.24, 0.50, 0.88)
+			var av := clampf(0.58 + leaf_var * 0.42, 0.52, 1.0)
+			a.set_pixel(x, y, col)
+			h.set_pixel(x, y, Color(leaf_var, leaf_var, leaf_var))
+			r.set_pixel(x, y, Color(rv, rv, rv))
+			o.set_pixel(x, y, Color(av, av, av))
+	return {
+		"albedo": _finalize_tex(a),
+		"normal": _height_to_normal(h, 2.8),
+		"roughness": _finalize_tex(r),
+		"ao": _finalize_tex(o)
+	}
+
 # Exports Terrain3D v1.1 packed RGBA8 ImageTexture pairs (256x256 with mipmaps):
 #   albedo_height:    RGB = Albedo, A = Height (for height blending)
 #   normal_roughness: RGB = Tangent-Space Normal, A = Roughness
@@ -601,8 +742,20 @@ func build_terrain3d_packed_pair(kind: String) -> Dictionary:
 	elif kind == "island_sandstone":
 		pbr = _get_cached("t3dIslandSandstone", func(): return create_stone_pbr(Color(0.54, 0.43, 0.30), Color(0.24, 0.17, 0.11)))
 		norm_strength = 3.1
+	elif kind == "island_beach_sand":
+		pbr = _get_cached("t3dIslandBeachSand", func(): return create_beach_sand_pbr())
+		norm_strength = 2.4
+	elif kind == "island_jungle_floor":
+		pbr = _get_cached("t3dIslandJungleFloor", func(): return create_jungle_floor_pbr())
+		norm_strength = 3.0
+	elif kind == "island_temple_stone":
+		pbr = _get_cached("t3dIslandTempleStone", func(): return create_stone_pbr(Color(0.54, 0.44, 0.28), Color(0.14, 0.22, 0.12)))
+		norm_strength = 3.3
+	elif kind == "island_castle_stone":
+		pbr = _get_cached("t3dIslandCastleStone", func(): return create_stone_pbr(Color(0.19, 0.19, 0.22), Color(0.07, 0.07, 0.09)))
+		norm_strength = 3.5
 	elif kind == "island_cliff":
-		pbr = _get_cached("t3dIslandCliff", func(): return create_volcanic_rock_pbr(Color(0.14, 0.13, 0.13), Color(0.22, 0.28, 0.16)))
+		pbr = _get_cached("t3dIslandCliff", func(): return create_volcanic_rock_pbr(Color(0.16, 0.15, 0.14), Color(0.16, 0.24, 0.12)))
 		norm_strength = 3.6
 	else:
 		pbr = _get_cached("arenaStone", func(): return create_stone_pbr(Color(0.14, 0.17, 0.23), Color(0.05, 0.06, 0.09)))
@@ -663,6 +816,141 @@ func _apply_set(mat: StandardMaterial3D, pbr: Dictionary, uv_scale: Vector3, nor
 	mat.uv1_scale = uv_scale
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
+func create_doom_titanium_pbr() -> Dictionary:
+	var size := 512
+	var a := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var h := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var r := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var m := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	a.fill(Color(0.58, 0.62, 0.68))
+	h.fill(Color(0.58, 0.58, 0.58))
+	r.fill(Color(0.32, 0.32, 0.32))
+	m.fill(Color(0.96, 0.96, 0.96))
+
+	# Fine directional brushed titanium streaks
+	for _i in range(3400):
+		var x := _rng.randi_range(0, size - 1)
+		var y := _rng.randi_range(0, size - 1)
+		var ln := _rng.randi_range(28, 110)
+		var bright := _rng.randf() > 0.48
+		_blend_rect(a, x, y, ln, 1, Color.WHITE if bright else Color(0.18, 0.21, 0.26), 0.06 if bright else 0.07)
+		_blend_rect(h, x, y, ln, 1, Color(0.84, 0.84, 0.84) if bright else Color(0.36, 0.36, 0.36), 0.18)
+		_blend_rect(r, x, y, ln, 1, Color(0.20, 0.20, 0.20) if bright else Color(0.46, 0.46, 0.46), 0.26)
+
+	# Subtle hammered steel variation + battle-wear micro-scratches
+	for _s in range(180):
+		var sx := _rng.randi_range(0, size - 1)
+		var sy := _rng.randi_range(0, size - 1)
+		var dx := _rng.randf_range(-1.0, 1.0)
+		var dy := _rng.randf_range(-1.0, 1.0)
+		var n := maxf(0.1, sqrt(dx * dx + dy * dy))
+		dx /= n; dy /= n
+		var sl := _rng.randi_range(10, 34)
+		for k in range(sl):
+			var px := posmod(sx + int(round(dx * k)), size)
+			var py := posmod(sy + int(round(dy * k)), size)
+			_blend_rect(a, px, py, 1, 1, Color(0.88, 0.92, 0.98), 0.22)
+			_blend_rect(h, px, py, 1, 1, Color(0.26, 0.26, 0.26), 0.35)
+			_blend_rect(r, px, py, 1, 1, Color(0.18, 0.18, 0.18), 0.48)
+
+	# Machined panel seam + forged rivets
+	_blend_rect(a, 0, 0, size, 4, Color(0.12, 0.14, 0.18), 0.55)
+	_blend_rect(a, 0, 0, 4, size, Color(0.12, 0.14, 0.18), 0.55)
+	h.fill_rect(Rect2i(0, 0, size, 4), Color(0.18, 0.18, 0.18))
+	h.fill_rect(Rect2i(0, 0, 4, size), Color(0.18, 0.18, 0.18))
+	for rv in [Vector2i(24, 24), Vector2i(size - 24, 24), Vector2i(24, size - 24), Vector2i(size - 24, size - 24)]:
+		_draw_circle_soft(h, rv.x, rv.y, 7, Color(0.98, 0.98, 0.98), 0.92)
+		_draw_circle_soft(a, rv.x, rv.y, 6, Color(0.88, 0.91, 0.95), 0.25)
+		_draw_circle_soft(r, rv.x, rv.y, 7, Color(0.18, 0.18, 0.18), 0.88)
+
+	return {
+		"albedo": _finalize_tex(a),
+		"normal": _height_to_normal(h, 2.35),
+		"roughness": _finalize_tex(r),
+		"metallic": _finalize_tex(m)
+	}
+
+func create_doom_velvet_pbr() -> Dictionary:
+	var size := 512
+	var a := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var h := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var r := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	a.fill(Color(0.52, 0.58, 0.54))
+	h.fill(Color(0.48, 0.48, 0.48))
+	r.fill(Color(0.84, 0.84, 0.84))
+
+	# Fine diagonal heavy-wool / royal velvet twill weave
+	var weave := 4
+	for y in range(0, size, weave):
+		for x in range(0, size, weave):
+			var diag := ((x / weave) + (y / weave)) % 4
+			var hi := (diag == 0 or diag == 1)
+			_blend_rect(a, x, y, weave, weave, Color(0.68, 0.76, 0.70) if hi else Color(0.36, 0.42, 0.38), 0.28)
+			h.fill_rect(Rect2i(x, y, mini(weave, size - x), mini(weave, size - y)), Color(0.76, 0.76, 0.76) if hi else Color(0.32, 0.32, 0.32))
+			r.fill_rect(Rect2i(x, y, mini(weave, size - x), mini(weave, size - y)), Color(0.74, 0.74, 0.74) if hi else Color(0.92, 0.92, 0.92))
+
+	# Soft vertical fabric grain fibers
+	for _i in range(2800):
+		var rx := _rng.randi_range(0, size - 2)
+		var ry := _rng.randi_range(0, size - 16)
+		var fl := _rng.randi_range(4, 14)
+		var bright := _rng.randf() > 0.5
+		_blend_rect(a, rx, ry, 1, fl, Color.WHITE if bright else Color.BLACK, 0.045)
+		_blend_rect(h, rx, ry, 1, fl, Color.WHITE if bright else Color.BLACK, 0.14)
+
+	return {
+		"albedo": _finalize_tex(a),
+		"normal": _height_to_normal(h, 1.95),
+		"roughness": _finalize_tex(r)
+	}
+
+func build_doom_aaa_material(mat_name: String, is_clone := false) -> Material:
+	var n := mat_name.to_lower()
+	# Eyes stay crisp StandardMaterial3D
+	if "sclera" in n or "pupil" in n or "lash" in n or "iris" in n or "teeth" in n or "tongue" in n or "mouthcavity" in n:
+		return build_character_material(mat_name, "doom", is_clone)
+	# Chainmail, leather, bandage & skin stay rich high-res StandardMaterial3D
+	if "chainmail" in n or "blackleather" in n or "armbandage" in n or "doomskin" in n:
+		return build_character_material(mat_name, "doom", is_clone)
+
+	# Royal Velvet Mantle & Inner Crimson-Obsidian Quilted Lining
+	if "wovenhoodgreen" in n or "doomembossedgreen" in n or "doompants" in n or "doomcapelining" in n:
+		var vel := _get_cached("doomVelvet512", func(): return create_doom_velvet_pbr())
+		var sm := ShaderMaterial.new()
+		sm.shader = load("res://shaders/doom_cape.gdshader") as Shader
+		sm.set_shader_parameter("albedo_tex", vel["albedo"])
+		sm.set_shader_parameter("normal_tex", vel["normal"])
+		sm.set_shader_parameter("roughness_tex", vel["roughness"])
+		sm.set_shader_parameter("uv_scale", Vector2(4.0, 4.0) if "hood" in n or "lining" in n else Vector2(3.0, 3.0))
+		sm.set_shader_parameter("is_inner_lining", 1.0 if "doomcapelining" in n else 0.0)
+		sm.set_shader_parameter("is_clone_tint", 1.0 if is_clone else 0.0)
+		if "doompants" in n:
+			sm.set_shader_parameter("base_tint", Color(0.036, 0.145, 0.090))
+			sm.set_shader_parameter("fold_tint", Color(0.014, 0.055, 0.032))
+		elif "doomembossedgreen" in n:
+			sm.set_shader_parameter("base_tint", Color(0.052, 0.235, 0.140))
+			sm.set_shader_parameter("fold_tint", Color(0.020, 0.082, 0.048))
+		return sm
+
+	# Battle-Worn Forged Titanium, Gunmetal Mask, Antique Gold & Arcane Emerald Runes
+	var tit := _get_cached("doomTitanium512", func(): return create_doom_titanium_pbr())
+	var am := ShaderMaterial.new()
+	am.shader = load("res://shaders/doom_armor.gdshader") as Shader
+	am.set_shader_parameter("albedo_tex", tit["albedo"])
+	am.set_shader_parameter("normal_tex", tit["normal"])
+	am.set_shader_parameter("roughness_tex", tit["roughness"])
+	am.set_shader_parameter("uv_scale", Vector2(2.6, 2.6))
+	am.set_shader_parameter("is_clone_tint", 1.0 if is_clone else 0.0)
+	if "doomarcanerune" in n or "mysticflame" in n:
+		am.set_shader_parameter("material_mode", 3)
+	elif "doomgoldtrim" in n or "silverclasp" in n:
+		am.set_shader_parameter("material_mode", 2)
+	elif "doomsilverdark" in n or "forgediron" in n or "ironcrevice" in n:
+		am.set_shader_parameter("material_mode", 1)
+	else:
+		am.set_shader_parameter("material_mode", 0)
+	return am
+
 func build_character_material(mat_name: String, char_id: String, is_clone := false) -> StandardMaterial3D:
 	var n := mat_name.to_lower()
 	var mat := StandardMaterial3D.new()
@@ -713,39 +1001,59 @@ func build_character_material(mat_name: String, char_id: String, is_clone := fal
 			mat.emission_energy_multiplier = 2.4
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			return mat
-		if "chainmail" in n:
+		if "doomarcanerune" in n:
+			mat.albedo_color = Color(0.55, 1.0, 0.78)
+			mat.emission_enabled = true
+			mat.emission = Color(0.15, 0.96, 0.52)
+			mat.emission_energy_multiplier = 2.6
+			mat.roughness = 0.14
+			return mat
+		if "doomcapelining" in n:
+			mat.albedo_color = Color(0.18, 0.045, 0.075)
+			mat.metallic = 0.08
+			mat.roughness = 0.62
+			mat.rim_enabled = true
+			mat.rim = 0.32
+			return mat
+		if "doomgoldtrim" in n or "silverclasp" in n:
+			var s := _get_cached("doomTitanium512", func(): return create_doom_titanium_pbr())
+			_apply_set(mat, s, Vector3(2.4, 2.4, 1), 1.05)
+			mat.albedo_color = Color(0.95, 0.76, 0.30)
+			mat.metallic = 0.96
+			mat.roughness = 0.28
+			mat.clearcoat_enabled = true
+			mat.clearcoat = 0.55
+			mat.clearcoat_roughness = 0.15
+		elif "chainmail" in n:
 			var s := _get_cached("chainmail", func(): return create_chainmail_pbr())
 			_apply_set(mat, s, Vector3(5, 5, 1), 1.35)
-			mat.metallic = 0.92
-			mat.roughness = 0.68
+			mat.metallic = 0.94
+			mat.roughness = 0.42
 		elif "doomsilverdark" in n or "forgediron" in n or "ironcrevice" in n:
-			var key := "doomCrevice" if "crevice" in n else "doomDarkIron"
-			var col := Color(0.14, 0.16, 0.20) if "crevice" in n else Color(0.34, 0.37, 0.42)
-			var s := _get_cached(key, func(): return create_metal_pbr(col))
-			_apply_set(mat, s, Vector3(2, 2, 1), 1.15)
+			var s := _get_cached("doomTitanium512", func(): return create_doom_titanium_pbr())
+			_apply_set(mat, s, Vector3(2.4, 2.4, 1), 1.2)
+			mat.albedo_color = Color(0.28, 0.32, 0.38) if "crevice" in n else Color(0.52, 0.57, 0.64)
 			mat.metallic = 0.95
-			mat.roughness = 0.82
+			mat.roughness = 0.38
 			mat.clearcoat_enabled = true
-			mat.clearcoat = 0.35
-			mat.clearcoat_roughness = 0.22
-		elif "doomsilver" in n or "silverclasp" in n:
-			var s := _get_cached("doomSilver", func(): return create_metal_pbr(Color(0.71, 0.75, 0.81)))
-			_apply_set(mat, s, Vector3(2, 2, 1), 1.0)
+			mat.clearcoat = 0.36
+			mat.clearcoat_roughness = 0.20
+		elif "doomtitanium" in n or "doomsilver" in n:
+			var s := _get_cached("doomTitanium512", func(): return create_doom_titanium_pbr())
+			_apply_set(mat, s, Vector3(2.4, 2.4, 1), 1.1)
+			mat.albedo_color = Color(0.86, 0.90, 0.96)
 			mat.metallic = 0.96
-			mat.roughness = 0.68
+			mat.roughness = 0.30
 			mat.clearcoat_enabled = true
 			mat.clearcoat = 0.45
 			mat.clearcoat_roughness = 0.16
 		elif "doomembossedgreen" in n or "wovenhoodgreen" in n or "doompants" in n:
-			var key := "doomHood" if "hood" in n else ("doomPants" if "pants" in n else "doomTunic")
-			var base := Color(0.07, 0.23, 0.15) if "pants" in n else Color(0.09, 0.33, 0.20)
-			var acc := Color(0.17, 0.54, 0.34) if "hood" in n else Color(0.21, 0.65, 0.39)
-			var s := _get_cached(key, func(): return create_woven_fabric_pbr(base, acc, 6))
-			_apply_set(mat, s, Vector3(3, 3, 1), 1.1)
-			mat.metallic = 0.08
-			mat.roughness = 0.92
+			var s := _get_cached("doomRoyalEmbroidered", func(): return create_embroidered_cloth_pbr(Color(0.05, 0.22, 0.13), Color(0.11, 0.38, 0.22), Color(0.84, 0.68, 0.28)))
+			_apply_set(mat, s, Vector3(2.0, 2.0, 1), 1.15)
+			mat.metallic = 0.10
+			mat.roughness = 0.88
 			mat.rim_enabled = true
-			mat.rim = 0.38
+			mat.rim = 0.42
 			mat.rim_tint = 0.65
 		elif "blackleather" in n:
 			var s := _get_cached("doomLeather", func(): return create_leather_pbr(Color(0.11, 0.12, 0.14)))
@@ -1002,7 +1310,7 @@ func _apply_recursive(node: Node, char_id: String, is_clone: bool, mat_cache: Di
 			var mname: String = orig.resource_name if (orig != null and orig.resource_name != "") else String(node.name)
 			var key: String = mname.to_lower()
 			if not mat_cache.has(key):
-				mat_cache[key] = build_character_material(mname, char_id, is_clone)
+				mat_cache[key] = build_doom_aaa_material(mname, is_clone) if char_id == "doom" else build_character_material(mname, char_id, is_clone)
 			node.set_surface_override_material(s, mat_cache[key])
 			count += 1
 	for ch in node.get_children():
@@ -1213,6 +1521,80 @@ func build_island_sandstone_pbr_material() -> StandardMaterial3D:
 	mat.uv1_triplanar_sharpness = 4.5
 	return mat
 
+func build_temple_stone_pbr_material() -> StandardMaterial3D:
+	var s := _get_cached("islandTempleStone", func(): return create_stone_pbr(Color(0.56, 0.45, 0.28), Color(0.14, 0.23, 0.11)))
+	var mat := StandardMaterial3D.new()
+	_apply_set(mat, s, Vector3(0.22, 0.22, 0.22), 1.70)
+	mat.metallic = 0.05
+	mat.roughness = 0.85
+	mat.ao_light_affect = 0.78
+	mat.uv1_triplanar = true
+	mat.uv1_world_triplanar = true
+	mat.uv1_triplanar_sharpness = 4.5
+	return mat
+
+func build_castle_stone_pbr_material() -> StandardMaterial3D:
+	var s := _get_cached("islandCastleStone", func(): return create_stone_pbr(Color(0.20, 0.20, 0.24), Color(0.06, 0.06, 0.08)))
+	var mat := StandardMaterial3D.new()
+	_apply_set(mat, s, Vector3(0.20, 0.20, 0.20), 1.75)
+	mat.metallic = 0.12
+	mat.roughness = 0.82
+	mat.ao_light_affect = 0.80
+	mat.uv1_triplanar = true
+	mat.uv1_world_triplanar = true
+	mat.uv1_triplanar_sharpness = 4.5
+	return mat
+
+func build_tree_bark_pbr_material() -> StandardMaterial3D:
+	var s := _get_cached("islandTreeBark", func(): return create_tree_bark_pbr())
+	var mat := StandardMaterial3D.new()
+	_apply_set(mat, s, Vector3(0.45, 0.45, 0.45), 1.80)
+	mat.metallic = 0.02
+	mat.roughness = 0.94
+	mat.ao_light_affect = 0.70
+	mat.uv1_triplanar = true
+	mat.uv1_triplanar_sharpness = 4.0
+	return mat
+
+func build_jungle_foliage_pbr_material() -> StandardMaterial3D:
+	var s := _get_cached("islandJungleFoliage", func(): return create_jungle_foliage_pbr())
+	var mat := StandardMaterial3D.new()
+	_apply_set(mat, s, Vector3(0.55, 0.55, 0.55), 1.45)
+	mat.metallic = 0.0
+	mat.roughness = 0.72
+	mat.ao_light_affect = 0.65
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.rim_enabled = true
+	mat.rim = 0.34
+	mat.rim_tint = 0.55
+	mat.uv1_triplanar = true
+	mat.uv1_triplanar_sharpness = 3.5
+	return mat
+
+func build_timber_pbr_material() -> StandardMaterial3D:
+	var s := _get_cached("islandTreeBark", func(): return create_tree_bark_pbr())
+	var mat := StandardMaterial3D.new()
+	_apply_set(mat, s, Vector3(0.38, 0.38, 0.38), 1.65)
+	mat.albedo_color = Color(0.84, 0.66, 0.48)
+	mat.metallic = 0.03
+	mat.roughness = 0.88
+	mat.ao_light_affect = 0.68
+	mat.uv1_triplanar = true
+	mat.uv1_triplanar_sharpness = 4.0
+	return mat
+
+func build_boulder_pbr_material() -> StandardMaterial3D:
+	var s := _get_cached("t3dIslandCliff", func(): return create_volcanic_rock_pbr(Color(0.16, 0.15, 0.14), Color(0.16, 0.24, 0.12)))
+	var mat := StandardMaterial3D.new()
+	_apply_set(mat, s, Vector3(0.32, 0.32, 0.32), 1.85)
+	mat.metallic = 0.06
+	mat.roughness = 0.90
+	mat.ao_light_affect = 0.75
+	mat.uv1_triplanar = true
+	mat.uv1_world_triplanar = true
+	mat.uv1_triplanar_sharpness = 4.0
+	return mat
+
 func build_clockwork_bronze_pbr_material() -> StandardMaterial3D:
 	var s := _get_cached("clockworkBronze", func(): return create_engraved_bronze_pbr(Color(0.56, 0.39, 0.18), Color(0.88, 0.70, 0.34), Color(0.20, 0.14, 0.08)))
 	var mat := StandardMaterial3D.new()
@@ -1227,15 +1609,15 @@ func build_clockwork_bronze_pbr_material() -> StandardMaterial3D:
 	return mat
 
 func build_island_environment() -> Environment:
-	# PoP 2 Warrior Within golden-storm coastal sunset sky & atmospheric horizon haze
+	# Bright golden-tropical coastal sunset sky with crisp long-range sightlines across the 1024m island
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.08, 0.08, 0.16)
-	sky_mat.sky_horizon_color = Color(0.62, 0.36, 0.24)
-	sky_mat.ground_bottom_color = Color(0.05, 0.07, 0.11)
-	sky_mat.ground_horizon_color = Color(0.34, 0.22, 0.20)
+	sky_mat.sky_top_color = Color(0.11, 0.24, 0.44)
+	sky_mat.sky_horizon_color = Color(0.76, 0.56, 0.38)
+	sky_mat.ground_bottom_color = Color(0.05, 0.10, 0.14)
+	sky_mat.ground_horizon_color = Color(0.38, 0.32, 0.28)
 	sky_mat.sun_angle_max = 26.0
 	sky_mat.sun_curve = 0.14
-	sky_mat.energy_multiplier = 1.45
+	sky_mat.energy_multiplier = 1.55
 
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
@@ -1246,17 +1628,17 @@ func build_island_environment() -> Environment:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 0.88
-	env.ambient_light_energy = 1.05
+	env.ambient_light_energy = 1.15
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.15
 	env.glow_enabled = true
-	env.glow_intensity = 0.36
-	env.glow_strength = 0.78
-	env.glow_bloom = 0.09
+	env.glow_intensity = 0.34
+	env.glow_strength = 0.76
+	env.glow_bloom = 0.08
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.38, 0.26, 0.24)
-	env.fog_density = 0.0028
-	env.fog_sky_affect = 0.22
+	env.fog_light_color = Color(0.48, 0.42, 0.36)
+	env.fog_density = 0.0011
+	env.fog_sky_affect = 0.18
 	return env

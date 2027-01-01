@@ -85,6 +85,10 @@ var _cape_pitch := 0.0       # radians: POSITIVE = sweeps BACKWARD behind charac
 var _cape_pitch_vel := 0.0
 var _cape_roll := 0.0        # radians: lateral sway on turns/strafes
 var _cape_roll_vel := 0.0
+var _strafe_yaw := 0.0       # radians: lower-body turn into lateral/diagonal movement
+var _strafe_bank := 0.0      # radians: subtle grounded lean during strafing
+var _has_native_strafe := false
+var _combat_strafe_mode := false
 var _prev_pos := Vector3.ZERO
 var _prev_yaw := 0.0
 var _last_dt := 0.016
@@ -131,10 +135,13 @@ func setup(owner_body: CharacterBody3D, model_root: Node3D, char_id: String) -> 
 	if _idx_foot_l >= 0: _rest_foot_l_y = _skel.get_bone_global_rest(_idx_foot_l).origin.y
 	if _idx_foot_r >= 0: _rest_foot_r_y = _skel.get_bone_global_rest(_idx_foot_r).origin.y
 
-	# Detect existing Cloak bones (Empress) or inject smooth Cape_1..3 bones (Doom)
+	# Detect existing Cloak bones (Empress) or native Cape_1..3 (Doom GLB), falling back to runtime injection
 	if _skel.find_bone("Cloak_1") >= 0 and _skel.find_bone("Cloak_3") >= 0:
 		_cape_chain_name = "Cloak"
 		_cape_indices = [_skel.find_bone("Cloak_1"), _skel.find_bone("Cloak_2"), _skel.find_bone("Cloak_3")]
+	elif _skel.find_bone("Cape_1") >= 0 and _skel.find_bone("Cape_3") >= 0:
+		_cape_chain_name = "Cape"
+		_cape_indices = [_skel.find_bone("Cape_1"), _skel.find_bone("Cape_2"), _skel.find_bone("Cape_3")]
 	elif char_id == "doom" and _inject_doom_cape_bones():
 		_cape_chain_name = "Cape"
 		_cape_indices = [_skel.find_bone("Cape_1"), _skel.find_bone("Cape_2"), _skel.find_bone("Cape_3")]
@@ -172,11 +179,20 @@ func get_stats() -> Dictionary:
 		"ik_weight": _ik_weight
 	}
 
+func set_has_native_strafe(v: bool) -> void:
+	_has_native_strafe = v
+
+func set_combat_strafe_mode(active: bool) -> void:
+	_combat_strafe_mode = active
+
 func reset_spring() -> void:
 	_cape_pitch = 0.08
 	_cape_pitch_vel = 0.0
 	_cape_roll = 0.0
 	_cape_roll_vel = 0.0
+	_strafe_yaw = 0.0
+	_strafe_bank = 0.0
+	_combat_strafe_mode = false
 	if _owner_body != null:
 		_prev_pos = _owner_body.global_position
 		_prev_yaw = _owner_body.rotation.y
@@ -384,23 +400,7 @@ func update_physics(dt: float, world_look_pos: Vector3, has_target: bool, ground
 		if ang > MAX_SLOPE_TILT_RAD:
 			target_norm = Vector3.UP.slerp(target_norm, MAX_SLOPE_TILT_RAD / ang).normalized()
 
-	var local_norm := (_owner_body.global_transform.basis.inverse() * target_norm).normalized()
-	var target_tilt := Quaternion(Vector3.UP, local_norm)
-	_body_tilt = _body_tilt.slerp(target_tilt, minf(1.0, dt * 10.0))
-	var yaw_q := Quaternion(Vector3.UP, _base_model_rot_y)
-	_model_root.basis = Basis(_body_tilt * yaw_q).scaled(_base_model_scale)
-
-	# Smooth Hips drop for uneven terrain (leaves flat-ground Walk/Run bounce untouched!)
-	var desired_hip := 0.0
-	if grounded and not airborne_power and (_hit_l or _hit_r):
-		var body_y := _owner_body.global_position.y
-		var off_l := (_hit_pos_l.y - body_y) if _hit_l else 0.0
-		var off_r := (_hit_pos_r.y - body_y) if _hit_r else 0.0
-		if absf(off_l) > 0.025 or absf(off_r) > 0.025:
-			desired_hip = clampf(minf(off_l, off_r), -MAX_HIP_DROP, MAX_HIP_LIFT)
-	_hip_offset = lerpf(_hip_offset, desired_hip, minf(1.0, dt * 14.0))
-
-	# Spring-damper cloth inertia driven by REAL forward speed, lateral strafe & turn rate!
+	# Spring-damper cloth inertia & directional strafe yaw/bank driven by REAL local velocity
 	var cur_pos := _owner_body.global_position
 	var world_vel := (cur_pos - _prev_pos) / _last_dt
 	if world_vel.length_squared() < 0.1:
@@ -416,15 +416,59 @@ func update_physics(dt: float, world_look_pos: Vector3, has_target: bool, ground
 	var fwd_speed := maxf(0.0, -local_vel.z) # moving forward billows cape BACKWARD (+pitch)
 	var back_speed := maxf(0.0, local_vel.z) # backing up still keeps slight drape behind back!
 	var side_speed := clampf(local_vel.x, -16.0, 16.0)
+	var raw_fwd := -local_vel.z
+
+	# Lower-body directional turn & subtle lateral bank
+	var target_strafe_yaw := 0.0
+	var target_strafe_bank := 0.0
+	if grounded and not airborne_power and Vector2(raw_fwd, side_speed).length() >= 0.8:
+		if _combat_strafe_mode:
+			if _has_native_strafe:
+				if absf(side_speed) > absf(raw_fwd) * 0.85:
+					target_strafe_yaw = 0.0 # native Strafe_Left/Strafe_Right already pivots hips & steps sideways
+				elif raw_fwd > 0.4 and absf(side_speed) > 0.4:
+					target_strafe_yaw = clampf(atan2(-side_speed, maxf(1.0, raw_fwd)), -0.28, 0.28)
+			else:
+				if absf(side_speed) > 0.4:
+					var move_ang := atan2(-side_speed, maxf(1.0, absf(raw_fwd)))
+					target_strafe_yaw = clampf(move_ang, -0.78, 0.78)
+					if is_combat_busy():
+						target_strafe_yaw *= 0.35
+			target_strafe_bank = clampf(-side_speed * 0.0045, -0.06, 0.06)
+		else:
+			# Free-orient action movement: body turns cleanly into travel direction, subtle lean into turn rate
+			target_strafe_yaw = 0.0
+			target_strafe_bank = clampf(-yaw_delta * 0.018, -0.075, 0.075)
+	_strafe_yaw = lerpf(_strafe_yaw, target_strafe_yaw, minf(1.0, dt * 10.0))
+	_strafe_bank = lerpf(_strafe_bank, target_strafe_bank, minf(1.0, dt * 9.0))
+
+	var local_norm := (_owner_body.global_transform.basis.inverse() * target_norm).normalized()
+	var target_tilt := Quaternion(Vector3.UP, local_norm)
+	_body_tilt = _body_tilt.slerp(target_tilt, minf(1.0, dt * 10.0))
+	var yaw_q := Quaternion(Vector3.UP, _base_model_rot_y + _strafe_yaw)
+	var bank_q := Quaternion(Vector3.FORWARD, _strafe_bank)
+	_model_root.basis = Basis(_body_tilt * bank_q * yaw_q).scaled(_base_model_scale)
+
+	# Smooth Hips drop for uneven terrain (leaves flat-ground Walk/Run bounce untouched!)
+	var desired_hip := 0.0
+	if grounded and not airborne_power and (_hit_l or _hit_r):
+		var body_y := _owner_body.global_position.y
+		var off_l := (_hit_pos_l.y - body_y) if _hit_l else 0.0
+		var off_r := (_hit_pos_r.y - body_y) if _hit_r else 0.0
+		if absf(off_l) > 0.025 or absf(off_r) > 0.025:
+			desired_hip = clampf(minf(off_l, off_r), -MAX_HIP_DROP, MAX_HIP_LIFT)
+	_hip_offset = lerpf(_hip_offset, desired_hip, minf(1.0, dt * 14.0))
 
 	# Target backward sweep angle (gentle majestic curve — NEVER plank-stiff or inside-out!)
 	var target_pitch := 0.08 + clampf(fwd_speed * 0.020, 0.0, 0.24) - clampf(back_speed * 0.008, 0.0, 0.03)
 	if hspeed > 1.5 or airborne_power:
-		target_pitch += sin(Time.get_ticks_msec() * 0.009) * 0.045
+		var flutter := 0.022 if _char_id == "doom" else 0.045
+		target_pitch += sin(Time.get_ticks_msec() * 0.009) * flutter
 	var target_roll := clampf(-side_speed * 0.020 + yaw_delta * 0.032, -0.22, 0.22)
 
-	var k := 38.0
-	var damp := 7.6
+	# Heavy Latverian wool drape for Doom vs lighter cloth for other fighters
+	var k := 24.0 if _char_id == "doom" else 38.0
+	var damp := 8.4 if _char_id == "doom" else 7.6
 	_cape_pitch_vel += ((target_pitch - _cape_pitch) * k - _cape_pitch_vel * damp) * dt
 	_cape_roll_vel += ((target_roll - _cape_roll) * k - _cape_roll_vel * damp) * dt
 	_cape_pitch = clampf(_cape_pitch + _cape_pitch_vel * dt, 0.04, 0.36)
@@ -449,6 +493,11 @@ func _apply_rig_modification() -> void:
 			_solve_leg_vertical_ik(_idx_thigh_l, _idx_shin_l, _idx_foot_l, _hit_pos_l, _hit_norm_l, _rest_foot_l_y)
 		if _idx_thigh_r >= 0 and _idx_shin_r >= 0 and _idx_foot_r >= 0 and _hit_r:
 			_solve_leg_vertical_ik(_idx_thigh_r, _idx_shin_r, _idx_foot_r, _hit_pos_r, _hit_norm_r, _rest_foot_r_y)
+
+	# 2b. Upper-body torso counter-rotation so aim & chest stay locked during strafe/diagonal turns
+	if absf(_strafe_yaw) > 0.01:
+		_rotate_bone_skel_space(_idx_spine, Basis(Vector3.UP, -_strafe_yaw * 0.42))
+		_rotate_bone_skel_space(_idx_chest, Basis(Vector3.UP, -_strafe_yaw * 0.58))
 
 	# 3. Stage-1 Plasma Charge Coil Pose + Layered Upper-Body Combat Animation
 	if _charge_level > 0.01 and _atk_kind == "":
@@ -517,7 +566,7 @@ func _get_aim_pitch_y() -> float:
 
 func _apply_charge_pose() -> void:
 	var g := clampf(0.35 + _charge_level * 0.65, 0.0, 1.0)
-	var vib := sin(Time.get_ticks_msec() * 0.042) * 0.03 * _charge_level
+	var vib := sin(Time.get_ticks_msec() * 0.008) * 0.01 * _charge_level
 	var aim_y := _get_aim_pitch_y()
 	if _charge_heavy:
 		# Twin-palm plasma convergence draw in front of chest reactor
@@ -553,8 +602,9 @@ func _apply_upper_body_attack() -> void:
 			var k := (p - 0.34) / 0.66
 			w = 0.90 * pow(1.0 - k, 1.75)
 
-		# Shoulder torque into active casting hand (+1 = Left +X, -1 = Right -X)
-		var yaw_twist := -_atk_side * 0.34 * w
+		# Shoulder torque into active casting hand (+1 = Left +X, -1 = Right -X); Doom stays disciplined & regal
+		var twist_mult := 0.72 if _char_id == "doom" else 1.0
+		var yaw_twist := -_atk_side * 0.34 * w * twist_mult
 		var fwd_lean := 0.13 * w
 		_rotate_bone_skel_space(_idx_spine, Basis(Vector3.UP, yaw_twist * 0.42) * Basis(Vector3.RIGHT, fwd_lean * 0.45))
 		_rotate_bone_skel_space(_idx_chest, Basis(Vector3.UP, yaw_twist * 0.58) * Basis(Vector3.RIGHT, fwd_lean * 0.55))
@@ -740,7 +790,15 @@ func _apply_cloth_spring_and_collision() -> void:
 
 	# Additive joint weights sum to ~0.92x for a natural curving wool/velvet drape (not a stiff board!)
 	var weights: Array[float] = [0.24, 0.30, 0.36]
-	var base_clearance := 0.08 if _char_id == "empress" else 0.02
+	var base_clearance := 0.015
+	match _char_id:
+		"empress": base_clearance = 0.08
+		"void_serpent": base_clearance = 0.10
+		"iron_gorgon": base_clearance = 0.12
+		"astral_stalker": base_clearance = 0.08
+		"magma_titan": base_clearance = 0.14
+		"frost_mantis": base_clearance = 0.18
+		"rune_chimera": base_clearance = 0.12
 	for k in range(_cape_indices.size()):
 		var b_idx: int = _cape_indices[k]
 		var rest_q := _skel.get_bone_rest(b_idx).basis.get_rotation_quaternion().normalized()
@@ -793,10 +851,10 @@ func _inject_doom_cape_bones() -> bool:
 		return false
 
 	var chest_gr := _skel.get_bone_global_rest(chest_idx)
-	var p1 := Vector3(0.0, 1.30, -0.20)
-	var p2 := Vector3(0.0, 0.94, -0.38)
-	var p3 := Vector3(0.0, 0.56, -0.58)
-	var p_tip := Vector3(0.0, 0.18, -0.78)
+	var p1 := Vector3(0.0, 1.52, -0.19)
+	var p2 := Vector3(0.0, 1.10, -0.28)
+	var p3 := Vector3(0.0, 0.67, -0.35)
+	var p_tip := Vector3(0.0, 0.24, -0.42)
 
 	var make_basis := func(a: Vector3, b: Vector3) -> Basis:
 		var y_ax := (b - a).normalized()
@@ -834,14 +892,14 @@ func _inject_doom_cape_bones() -> bool:
 	for i in range(count):
 		var v := verts[i]
 		# STRICTLY rear hanging cape only (never touch hood, collar, or front cloak drapes!)
-		if v.z >= -0.22 or v.y >= 1.32:
+		if v.z >= -0.16 or v.y >= 1.58:
 			continue
-		var t_z := smoothstep(-0.22, -0.34, v.z)
-		var t_y := smoothstep(1.32, 1.12, v.y)
+		var t_z := smoothstep(-0.16, -0.26, v.z)
+		var t_y := smoothstep(1.58, 1.36, v.y)
 		var mask := t_z * t_y
 		if mask < 0.05:
 			continue
-		var s := clampf((1.28 - v.y) / 1.08, 0.0, 1.0)
+		var s := clampf((1.52 - v.y) / 1.28, 0.0, 1.0)
 		var w1 := 0.0; var w2 := 0.0; var w3 := 0.0
 		if s < 0.40:
 			var k := s / 0.40; w1 = 1.0 - k * 0.65; w2 = k * 0.65
